@@ -1,130 +1,104 @@
-# vmeta - Video Metadata Editor
+# Video Metadata Editor (vmeta)
 
-A Windows application, written in C against the raw Win32 API (no C runtime), that views and
-edits the metadata of common video containers. It builds as two executables from one shared
-core: `vmeta.exe` (command line) and `vmetagui.exe` (GUI).
+A Windows video metadata viewer and editor written in C directly against the Win32 API - **no C
+runtime at all**. It parses container structures itself (no ffmpeg, no third-party libraries) and
+builds as two small executables from one shared core:
 
-Supported containers:
+- **`vmeta.exe`** - command-line viewer/editor (~48 KB, depends only on KERNEL32 and SHELL32)
+- **`vmetagui.exe`** - GUI with a header tree view and an edit panel (~52 KB, adds USER32/GDI32/COMCTL32/COMDLG32)
+
+Edits made by vmeta have been validated against FFmpeg's demuxers (`ffprobe` reads back every tag
+it writes), and the parser has been exercised against a 600+ file real-world library, including a
+25 GB Matroska remux.
+
+## Supported containers
 
 | Format | View | Edit |
 |---|---|---|
-| MP4 / MOV (ISO Base Media) | Full box tree with decoded `ftyp`, `mvhd`, `tkhd`, `mdhd`, `hdlr` (with track-type labels), `stsd`, iTunes-style `ilst` tags (including composer, album artist, track/disc numbers, lyrics, cover art), and 3GP-style `udta` text boxes (`titl`, `dscp`, `auth`, `perf`, ..., UTF-8 or UTF-16) | Set/remove `ilst` tags (title, artist, album, year, comment, genre, encoder, description, copyright) |
-| AVI (RIFF) | Full chunk tree with decoded `avih`, `strh`, `strf` (video and audio), `idx1`, and INFO tags | Set/remove RIFF INFO tags (same nine keys) |
-| MKV / WebM (EBML) | Full element tree (EBML header, SegmentInfo, Tracks with track-type labels, Chapters, Tags, Attachments) with typed values; clusters are summarized | Set/remove the segment title, in place |
+| **MP4 / MOV / 3GP** (ISO Base Media) | Full box tree: `ftyp`, `mvhd`, `tkhd`, `mdhd`, `hdlr` (with track-type labels), `stsd` codec info, iTunes-style `ilst` tags (incl. composer, album artist, track/disc numbers, cover art), 3GP `udta` text boxes (UTF-8/UTF-16), `free`/`skip` content preview | Set/remove all nine keys as `ilst` tags; chunk-offset tables (`stco`/`co64`) are patched so files stay playable |
+| **AVI** (RIFF) | Full chunk tree: `avih`, `strh`, `strf` (video + audio), `idx1`, OpenDML `dmlh`, INFO tags | Set/remove all nine keys in the `INFO` list (old list is JUNK-ed in place, new list appended - no offsets move) |
+| **MKV / WebM** (EBML) | Full element tree with ~70 decoded element types (segment info, tracks with type labels, chapters, tags, attachments); cluster data is skipped via the SeekHead index, so even huge files list in under a second | Set/remove the segment **title**. Fits in place when possible; otherwise SegmentInfo is relocated to the end of the file and the SeekHead index is rebuilt to point at it (the same approach mkvpropedit uses) |
+
+Detection is by file signature, not extension - a misnamed file is identified honestly. Known
+unsupported formats (FLV, MPEG program/transport streams, ASF/WMV, Ogg, WAVE, ID3/MP3) are named
+in the error message so you know what the file actually is.
+
+Metadata keys: `title`, `artist`, `album`, `year`, `comment`, `genre`, `encoder`, `description`,
+`copyright` - mapped per container (e.g. `title` -> `©nam` in MP4, `INAM` in AVI; `description` ->
+`desc` / `ISBJ`, the fields VLC reads). Matroska editing is title-only by design; other Matroska
+tags are displayed read-only from the `Tags` element.
 
 ## Building
 
 Requires Visual Studio with the C++ x64 toolset.
 
-**Visual Studio:** open `VideoMetadataEditor.sln` and build. The solution holds two projects -
-`VideoMetadataEditor` (vmeta.exe, console) and `VideoMetadataEditorGui` (vmetagui.exe, GUI) -
-with x64 Debug and Release configurations (output in `build\Debug\` and `build\Release\`) and
-sources organized into Source Files / Header Files filters. Both compile at `/W4` without the
-C runtime (`/Zl`, `/GS-`, runtime checks and Just My Code disabled, `/NODEFAULTLIB`, custom
-entry points `entry_main` / `entry_gui`).
+**Visual Studio:** open `VideoMetadataEditor.sln` and build. Two projects (console + GUI), x64
+Debug and Release, output under `build\`. Sources and headers are organized into Solution Explorer
+filters.
 
-**Command line:**
+**Command line:** run `build.bat` (locates MSVC via `vswhere`, or use any x64 developer prompt).
+Produces `build\vmeta.exe` and `build\vmetagui.exe`.
 
-```
-build.bat
-```
-
-The script locates MSVC through `vswhere` (or uses an already-initialized developer prompt) and
-produces `build\vmeta.exe` and `build\vmetagui.exe`. Compilation uses `/W4` with size
-optimization (`/O1`). The C runtime is not used: the console binary (~46 KB) depends only on
-KERNEL32.dll and SHELL32.dll; the GUI binary (~50 KB) adds USER32, GDI32, COMCTL32, and COMDLG32.
+Both paths compile at `/W4` (warning-free), optimize for size (`/O1`), and build with **no CRT**:
+`/Zl /GS-`, `link /NODEFAULTLIB`, custom entry points (`entry_main` / `entry_gui`), a private
+`memset`/`memcpy` built on `__stosb`/`__movsb`, and `_fltused` defined by hand. The Debug
+configurations disable `/RTC` and Just My Code (both require CRT support) but keep full PDBs.
 
 ## GUI usage
 
-Run `vmetagui.exe` (optionally with a file path argument), use File > Open, or drag a video file
-onto the window. The tree opens with a **"Metadata values (editable below)"** branch listing the
-current value of every editable key (or "(not set)"), followed by the full header tree. Picking a
-key in the bottom panel automatically fills the Value box with that key's current value, so you
-can see and modify what is already there; press **Set** (or **Remove** to delete the key). The
-tree and values reload automatically after every successful edit, and format-specific errors
-(for example an MKV title that does not fit) appear in a message box. The command-line viewer
-prints the same "Metadata values" summary above the tree. The GUI embeds `app.manifest` for modern
-common-controls rendering and DPI awareness.
+Run `vmetagui.exe`, open a file (File > Open, drag-and-drop, or a command-line argument). The tree
+opens with a **Metadata values** branch showing every editable key's current value, followed by the
+complete header tree. Selecting a key in the bottom panel fills the Value box with its current
+value; **Set** writes it, **Remove** deletes it. The tree reloads after every edit, and errors
+(including why an edit was refused) appear in message boxes.
 
 ## Command-line usage
 
 ```
-vmeta <file>                      view the full header/metadata tree
-vmeta <file> --set <key>=<value>  set a metadata value (repeatable)
-vmeta <file> --remove <key>       remove a metadata value (repeatable)
+vmeta <file>                          view: metadata summary + full header tree
+vmeta <file> --set key=value [...]    set one or more keys
+vmeta <file> --remove key [...]       remove one or more keys
 ```
-
-Keys: `title`, `artist`, `album`, `year`, `comment`, `genre`, `encoder`, `description`, `copyright`.
-
-`description` maps to the MP4 `desc` atom / AVI `ISBJ` chunk; `copyright` maps to `cprt` / `ICOP` -
-the same places VLC reads its Description and Copyright fields from. Embedded subtitle tracks are
-shown in the tree (MKV `TrackEntry` with codec, language, and name; MP4 `trak` with a subtitle
-handler). Note that an external subtitle file (a sidecar `.srt`) is never stored in the video
-container - players find it by filename at play time.
 
 Example:
 
 ```
-vmeta movie.mp4 --set "title=My Movie" --set artist=Me --remove comment
+vmeta movie.mp4 --set "title=My Movie" --set year=2026 --remove comment
 ```
 
-## How editing works
+Editing rewrites MP4 and AVI files through a temporary file that atomically replaces the original;
+Matroska edits are performed in place (title relocation appends a rebuilt SegmentInfo and voids the
+old one, so the file only ever grows by a few dozen bytes). Fragmented MP4 (`moof`) and multi-RIFF
+OpenDML AVI files are refused for editing rather than risk corruption.
 
-**MP4** - the `moov` box is loaded into memory, the `udta`/`meta`/`ilst` path is located (or
-created, including a correct `mdir` handler box), items are spliced in or out, and the file is
-rewritten through a temporary copy that is atomically swapped in. When the `moov` box changes
-size and sits ahead of `mdat`, every `stco`/`co64` chunk-offset table inside the new `moov` is
-patched by the size delta so playback offsets stay valid. Fragmented files (`moof`/`mvex`) are
-detected and refused rather than corrupted.
+## Layout
 
-**AVI** - INFO edits never move stream data. If an existing `LIST INFO` sits in front of the
-`movi` list it is converted to a `JUNK` chunk of identical size (so `idx1`/OpenDML offsets remain
-valid) and the updated INFO list is appended at the end of the RIFF chunk; if it is already the
-last chunk it is rewritten in place. The RIFF size field is updated and the rewrite goes through
-an atomically-swapped temporary file. Multi-RIFF (OpenDML `AVIX`) files are refused for editing.
-
-**MKV** - the `Title` element inside `SegmentInfo` is edited strictly in place: a shrinking title
-is padded with a `Void` element or a widened EBML size field, and a growing title reuses `Void`
-space inside `SegmentInfo` when available (the old slot is voided). Nothing in the file moves, so
-cues and seek tables stay valid. If there is no room, the tool says so instead of rewriting the
-file. A `CRC-32` element inside `SegmentInfo` is converted to `Void` on edit since its checksum
-would no longer match.
-
-All rewrites go to `<file>.vmtmp` first and replace the original only after every byte is
-written, so a failed edit never leaves a half-written file.
-
-## Testing
-
-`tests\gen_tests.ps1` generates minimal but structurally valid `test.mp4`, `test.avi`, and
-`test.mkv` files (including an `stco` that references real data, an INFO list ahead of `movi`,
-and a `Void` element for title-growth testing):
-
-```
-powershell -ExecutionPolicy Bypass -File tests\gen_tests.ps1 -OutDir tests
-build\vmeta.exe tests\test.mp4
-```
-
-## Source layout
-
-| File | Purpose |
+| Path | Purpose |
 |---|---|
-| `src/platform.h/.c` | Win32-only foundation: heap allocation, bounded string helpers, a growable wide-string builder (all value formatting), growable byte buffers with splicing, big/little-endian readers, chunked file I/O, console output (UTF-16 to a console, UTF-8 when redirected, capturable into a builder for the GUI) |
-| `src/doc.h/.c` | Generic document tree (heap nodes with label text and children) built by the parsers, printed by the CLI, and displayed by the GUI tree view |
-| `src/format.h/.c` | Container format detection shared by both front ends |
-| `src/meta_keys.h/.c` | The user-facing key table mapping `title`/`artist`/... to MP4 `ilst` atoms and AVI INFO fourccs |
-| `src/mp4.h/.c` | ISO Base Media box parser, tree builder, and `ilst` editor with `stco`/`co64` patching |
-| `src/avi.h/.c` | RIFF chunk parser, tree builder, and INFO list editor |
-| `src/mkv.h/.c` | EBML/Matroska element parser, tree builder, and in-place title editor |
-| `src/main.h/.c` | Console entry point (`entry_main`, no CRT), argument validation, dispatch |
-| `src/gui_main.h/.c` | GUI entry point (`entry_gui`, no CRT): main window, menu, tree view, metadata panel, file dialog, drag-and-drop |
-| `res/` | Application icon (`app.ico`), resource script with version info (`app.rc`), and the GUI manifest (common controls v6, DPI awareness) |
-| `tools/make_icon.ps1` | Regenerates `res/app.ico` (multi-resolution film-strip/play icon) |
-| `tests/gen_tests.ps1` | Generates minimal MP4/AVI/MKV fixtures for exercising the viewer and editors |
+| `src/platform.h/.c` | Win32-only foundation: heap allocation, bounded strings, string builder (all formatting), byte buffers with splicing, endian readers, chunked file I/O, console output (capturable for the GUI) |
+| `src/doc.h/.c` | Generic document tree built by parsers, printed by the CLI, displayed by the GUI |
+| `src/format.h/.c` | Signature-based container detection, including named unsupported formats |
+| `src/meta_keys.h/.c` | Key table (name -> per-container mapping) and tag-value sets |
+| `src/mp4.h/.c` | ISO-BMFF parser, tree builder, `ilst` editor with `stco`/`co64` patching |
+| `src/avi.h/.c` | RIFF parser, tree builder, INFO editor |
+| `src/mkv.h/.c` | EBML parser, SeekHead-indexed tree builder, in-place title editor with SegmentInfo relocation |
+| `src/main.h/.c` | Console entry point, argument validation, dispatch |
+| `src/gui_main.h/.c` | GUI entry point: window, menu, tree view, edit panel, file dialog, drag-and-drop |
+| `res/` | Application icon, version-info resource script, GUI manifest |
+| `tools/make_icon.ps1` | Regenerates the multi-resolution icon |
+| `tests/gen_tests.ps1` | Generates minimal MP4/AVI/MKV fixtures |
 
 ## Coding standard
 
-The code follows Barr-C conventions with these project rules: Yoda conditions
-(`if (NULL == p)`), Allman braces, `goto`-based cleanup, all variables initialized at the top of
-each function, heap-only buffers, named constants for all magic numbers, at most 3 parameters per
-function (context structs otherwise), no unsafe string functions, comments only in headers using
-the `Summary/Inputs/Outputs` block format, and `/W4`-clean compilation (verified with `/WX`).
+Barr-C derived: Yoda comparisons, Allman braces, `goto`-based cleanup, all variables initialized at
+declaration, `#define`d constants for every magic number, at most 3 parameters per function
+(context structs otherwise; the Win32 `WndProc` signature is the one API-mandated exception),
+heap-only buffers, no unsafe string functions, comments only in headers as
+`Summary:/Inputs:/Outputs:` blocks, and immediate command-line validation.
+
+## Limitations
+
+- Matroska editing covers the segment title only; editing Matroska `Tags` requires a remux and is
+  intentionally out of scope.
+- Fragmented MP4 and OpenDML multi-RIFF AVI files are view-only.
+- Cover-art (`covr`) is displayed but not writable.

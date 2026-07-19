@@ -332,6 +332,7 @@ static bool gui_load_file(gui_state_t * p_state, const wchar_t * p_path)
     str_builder_t builder = { 0 };
     HTREEITEM h_root_item = NULL;
     bool file_opened = false;
+    const wchar_t * p_unsupported_name = NULL;
 
     input_file.h_file = INVALID_HANDLE_VALUE;
     if (false == file_open(p_path, false, &input_file))
@@ -343,7 +344,18 @@ static bool gui_load_file(gui_state_t * p_state, const wchar_t * p_path)
     format = format_detect(&input_file);
     if (FORMAT_UNKNOWN == format)
     {
-        gui_error_box(p_state, L"Unrecognized container format (supported: MP4/MOV, AVI, MKV/WebM).");
+        p_unsupported_name = format_unsupported_name(&input_file);
+        if (NULL != p_unsupported_name)
+        {
+            sb_text(&builder, L"This is actually a ");
+            sb_text(&builder, p_unsupported_name);
+            sb_text(&builder, L" file, which is not supported (supported: MP4/MOV, AVI, MKV/WebM).");
+            gui_error_box(p_state, builder.p_data);
+        }
+        else
+        {
+            gui_error_box(p_state, L"Unrecognized container format (supported: MP4/MOV, AVI, MKV/WebM).");
+        }
         goto cleanup;
     }
     sb_text(&builder, format_display_name(format));

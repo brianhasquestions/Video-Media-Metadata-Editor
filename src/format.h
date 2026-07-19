@@ -25,4 +25,13 @@ Outputs: Returns a static display string.
 */
 const wchar_t * format_display_name(media_format_t format);
 
+/*
+Summary: Identifies well-known unsupported container formats (FLV, MPEG program/transport stream,
+         ASF/WMV, Ogg, non-AVI RIFF, ID3-tagged MP3) from a file's first bytes so error messages
+         can name what the file actually is, regardless of its extension.
+Inputs: p_file - open file.
+Outputs: Returns a static display string for a recognized unsupported format, or NULL.
+*/
+const wchar_t * format_unsupported_name(file_t * p_file);
+
 #endif

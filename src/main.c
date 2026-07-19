@@ -302,6 +302,7 @@ void entry_main(void)
     app_args_t args = { 0 };
     file_t input_file = { 0 };
     media_format_t format = FORMAT_UNKNOWN;
+    const wchar_t * p_unsupported_name = NULL;
 
     input_file.h_file = INVALID_HANDLE_VALUE;
     con_init();
@@ -327,7 +328,17 @@ void entry_main(void)
     format = format_detect(&input_file);
     if (FORMAT_UNKNOWN == format)
     {
-        con_write_line(L"Error: unrecognized container format (supported: MP4/MOV, AVI, MKV/WebM).");
+        p_unsupported_name = format_unsupported_name(&input_file);
+        if (NULL != p_unsupported_name)
+        {
+            con_write(L"Error: this is actually a ");
+            con_write(p_unsupported_name);
+            con_write_line(L" file, which is not supported (supported: MP4/MOV, AVI, MKV/WebM).");
+        }
+        else
+        {
+            con_write_line(L"Error: unrecognized container format (supported: MP4/MOV, AVI, MKV/WebM).");
+        }
         goto cleanup;
     }
     print_file_banner(&args, &input_file, format);
