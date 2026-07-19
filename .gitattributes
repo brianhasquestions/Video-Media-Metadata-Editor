@@ -1,0 +1,12 @@
+* text=auto
+*.c text
+*.h text
+*.md text
+*.rc text
+*.manifest text
+*.ps1 text
+*.bat text eol=crlf
+*.sln text eol=crlf
+*.vcxproj text eol=crlf
+*.vcxproj.filters text eol=crlf
+*.ico binary

@@ -1,0 +1,15 @@
+# Build outputs
+build/
+
+# Visual Studio caches and user settings
+.vs/
+*.vcxproj.user
+*.aps
+*.log
+
+# Object and debug artifacts (safety net if built outside build\)
+*.obj
+*.res
+*.pdb
+*.ilk
+*.exe

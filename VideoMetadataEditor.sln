@@ -1,0 +1,27 @@
+﻿Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 18
+VisualStudioVersion = 18.0.36248.1
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "VideoMetadataEditor", "VideoMetadataEditor.vcxproj", "{D3F5A9E2-4B7C-4E1D-9A26-58C0FE1B7A31}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "VideoMetadataEditorGui", "VideoMetadataEditorGui.vcxproj", "{7A2E9C4B-1F6D-4A83-B5E9-0C4D2F81A6C7}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{D3F5A9E2-4B7C-4E1D-9A26-58C0FE1B7A31}.Debug|x64.ActiveCfg = Debug|x64
+		{D3F5A9E2-4B7C-4E1D-9A26-58C0FE1B7A31}.Debug|x64.Build.0 = Debug|x64
+		{D3F5A9E2-4B7C-4E1D-9A26-58C0FE1B7A31}.Release|x64.ActiveCfg = Release|x64
+		{D3F5A9E2-4B7C-4E1D-9A26-58C0FE1B7A31}.Release|x64.Build.0 = Release|x64
+		{7A2E9C4B-1F6D-4A83-B5E9-0C4D2F81A6C7}.Debug|x64.ActiveCfg = Debug|x64
+		{7A2E9C4B-1F6D-4A83-B5E9-0C4D2F81A6C7}.Debug|x64.Build.0 = Debug|x64
+		{7A2E9C4B-1F6D-4A83-B5E9-0C4D2F81A6C7}.Release|x64.ActiveCfg = Release|x64
+		{7A2E9C4B-1F6D-4A83-B5E9-0C4D2F81A6C7}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

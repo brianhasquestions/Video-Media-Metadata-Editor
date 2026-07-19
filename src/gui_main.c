@@ -1,0 +1,733 @@
+#include "gui_main.h"
+#include "mp4.h"
+#include "avi.h"
+#include "mkv.h"
+#include "../res/resource.h"
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shellapi.h>
+
+#define GUI_CLASS_NAME L"VMetaMainWindow"
+#define GUI_WINDOW_TITLE L"Video Metadata Editor"
+#define GUI_DEFAULT_WIDTH (940)
+#define GUI_DEFAULT_HEIGHT (680)
+#define GUI_MARGIN (8)
+#define GUI_CONTROL_HEIGHT (24)
+#define GUI_LABEL_WIDTH (38)
+#define GUI_COMBO_WIDTH (110)
+#define GUI_COMBO_LIST_HEIGHT (220)
+#define GUI_BUTTON_WIDTH (86)
+#define GUI_STATUS_HEIGHT (22)
+#define GUI_PANEL_HEIGHT (GUI_CONTROL_HEIGHT + (2 * GUI_MARGIN))
+#define GUI_LABEL_TEXT_OFFSET (4)
+#define GUI_PATH_BUFFER_CHARS (32768u)
+#define GUI_SMALL_ICON_SIZE (16)
+
+#define IDC_TREE (100)
+#define IDC_KEY_COMBO (101)
+#define IDC_VALUE_EDIT (102)
+#define IDC_SET_BUTTON (103)
+#define IDC_REMOVE_BUTTON (104)
+#define IDC_STATUS (105)
+#define IDM_OPEN (200)
+#define IDM_EXIT (201)
+#define IDM_ABOUT (202)
+
+typedef struct
+{
+    HWND h_main;
+    HWND h_tree;
+    HWND h_key_label;
+    HWND h_key_combo;
+    HWND h_value_label;
+    HWND h_value_edit;
+    HWND h_set_button;
+    HWND h_remove_button;
+    HWND h_status;
+    HFONT h_font;
+    wchar_t * p_path;
+    media_format_t format;
+    tag_set_t tags;
+} gui_state_t;
+
+static gui_state_t * gui_state_from_window(HWND h_window)
+{
+    gui_state_t * p_state = NULL;
+
+    p_state = (gui_state_t *)(uintptr_t)GetWindowLongPtrW(h_window, GWLP_USERDATA);
+
+    return p_state;
+}
+
+static void gui_set_status(gui_state_t * p_state, const wchar_t * p_text)
+{
+    if (NULL != p_state->h_status)
+    {
+        SetWindowTextW(p_state->h_status, p_text);
+    }
+}
+
+static void gui_error_box(gui_state_t * p_state, const wchar_t * p_text)
+{
+    MessageBoxW(p_state->h_main, p_text, GUI_WINDOW_TITLE, MB_OK | MB_ICONERROR);
+}
+
+static HWND gui_make_control(gui_state_t * p_state, const wchar_t * p_class_name, const wchar_t * p_text)
+{
+    HWND h_control = NULL;
+    DWORD style = WS_CHILD | WS_VISIBLE;
+
+    if (true == str_equals(p_class_name, WC_TREEVIEWW))
+    {
+        style |= WS_BORDER | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS;
+    }
+    if (true == str_equals(p_class_name, L"COMBOBOX"))
+    {
+        style |= CBS_DROPDOWNLIST | WS_VSCROLL;
+    }
+    if (true == str_equals(p_class_name, L"EDIT"))
+    {
+        style |= WS_BORDER | ES_AUTOHSCROLL;
+    }
+    if (true == str_equals(p_class_name, L"BUTTON"))
+    {
+        style |= BS_PUSHBUTTON;
+    }
+    h_control = CreateWindowExW(0u, p_class_name, p_text, style, 0, 0, 10, 10, p_state->h_main, NULL, GetModuleHandleW(NULL), NULL);
+    if (NULL != h_control)
+    {
+        SendMessageW(h_control, WM_SETFONT, (WPARAM)p_state->h_font, TRUE);
+    }
+
+    return h_control;
+}
+
+static void gui_assign_control_id(HWND h_control, int32_t control_id)
+{
+    if (NULL != h_control)
+    {
+        SetWindowLongPtrW(h_control, GWLP_ID, (LONG_PTR)control_id);
+    }
+}
+
+static bool gui_create_children(gui_state_t * p_state)
+{
+    bool ok = false;
+    uint32_t index = 0u;
+    const meta_key_t * p_key = NULL;
+
+    p_state->h_font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    p_state->h_tree = gui_make_control(p_state, WC_TREEVIEWW, L"");
+    p_state->h_key_label = gui_make_control(p_state, L"STATIC", L"Key:");
+    p_state->h_key_combo = gui_make_control(p_state, L"COMBOBOX", L"");
+    p_state->h_value_label = gui_make_control(p_state, L"STATIC", L"Value:");
+    p_state->h_value_edit = gui_make_control(p_state, L"EDIT", L"");
+    p_state->h_set_button = gui_make_control(p_state, L"BUTTON", L"Set");
+    p_state->h_remove_button = gui_make_control(p_state, L"BUTTON", L"Remove");
+    p_state->h_status = gui_make_control(p_state, L"STATIC", L"Open a video file (File > Open) or drop one onto the window.");
+    if ((NULL == p_state->h_tree) || (NULL == p_state->h_key_combo) || (NULL == p_state->h_value_edit) || (NULL == p_state->h_set_button) || (NULL == p_state->h_remove_button) || (NULL == p_state->h_status))
+    {
+        goto cleanup;
+    }
+    gui_assign_control_id(p_state->h_tree, IDC_TREE);
+    gui_assign_control_id(p_state->h_key_combo, IDC_KEY_COMBO);
+    gui_assign_control_id(p_state->h_value_edit, IDC_VALUE_EDIT);
+    gui_assign_control_id(p_state->h_set_button, IDC_SET_BUTTON);
+    gui_assign_control_id(p_state->h_remove_button, IDC_REMOVE_BUTTON);
+    gui_assign_control_id(p_state->h_status, IDC_STATUS);
+    for (index = 0u; index < meta_key_count(); index++)
+    {
+        p_key = meta_key_at(index);
+        SendMessageW(p_state->h_key_combo, CB_ADDSTRING, 0u, (LPARAM)p_key->p_name);
+    }
+    SendMessageW(p_state->h_key_combo, CB_SETCURSEL, 0u, 0);
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static void gui_layout(gui_state_t * p_state)
+{
+    RECT client = { 0 };
+    int32_t panel_top = 0;
+    int32_t status_top = 0;
+    int32_t cursor_x = 0;
+    int32_t buttons_width = 0;
+    int32_t edit_width = 0;
+
+    if (0 == GetClientRect(p_state->h_main, &client))
+    {
+        return;
+    }
+    status_top = client.bottom - GUI_STATUS_HEIGHT;
+    panel_top = status_top - GUI_PANEL_HEIGHT + GUI_MARGIN;
+    MoveWindow(p_state->h_tree, GUI_MARGIN, GUI_MARGIN, client.right - (2 * GUI_MARGIN), panel_top - (2 * GUI_MARGIN), TRUE);
+    cursor_x = GUI_MARGIN;
+    MoveWindow(p_state->h_key_label, cursor_x, panel_top + GUI_LABEL_TEXT_OFFSET, GUI_LABEL_WIDTH, GUI_CONTROL_HEIGHT, TRUE);
+    cursor_x += GUI_LABEL_WIDTH;
+    MoveWindow(p_state->h_key_combo, cursor_x, panel_top, GUI_COMBO_WIDTH, GUI_COMBO_LIST_HEIGHT, TRUE);
+    cursor_x += GUI_COMBO_WIDTH + GUI_MARGIN;
+    MoveWindow(p_state->h_value_label, cursor_x, panel_top + GUI_LABEL_TEXT_OFFSET, GUI_LABEL_WIDTH + 8, GUI_CONTROL_HEIGHT, TRUE);
+    cursor_x += GUI_LABEL_WIDTH + 8;
+    buttons_width = (2 * GUI_BUTTON_WIDTH) + (3 * GUI_MARGIN);
+    edit_width = client.right - cursor_x - buttons_width - GUI_MARGIN;
+    if (40 > edit_width)
+    {
+        edit_width = 40;
+    }
+    MoveWindow(p_state->h_value_edit, cursor_x, panel_top, edit_width, GUI_CONTROL_HEIGHT, TRUE);
+    cursor_x += edit_width + GUI_MARGIN;
+    MoveWindow(p_state->h_set_button, cursor_x, panel_top, GUI_BUTTON_WIDTH, GUI_CONTROL_HEIGHT, TRUE);
+    cursor_x += GUI_BUTTON_WIDTH + GUI_MARGIN;
+    MoveWindow(p_state->h_remove_button, cursor_x, panel_top, GUI_BUTTON_WIDTH, GUI_CONTROL_HEIGHT, TRUE);
+    MoveWindow(p_state->h_status, GUI_MARGIN, status_top, client.right - (2 * GUI_MARGIN), GUI_STATUS_HEIGHT, TRUE);
+}
+
+static HTREEITEM gui_tree_insert(HWND h_tree, HTREEITEM h_parent, const doc_node_t * p_node)
+{
+    TVINSERTSTRUCTW insert = { 0 };
+    HTREEITEM h_item = NULL;
+    const doc_node_t * p_child = NULL;
+
+    insert.hParent = h_parent;
+    insert.hInsertAfter = TVI_LAST;
+    insert.item.mask = TVIF_TEXT;
+    insert.item.pszText = p_node->p_text;
+    h_item = (HTREEITEM)SendMessageW(h_tree, TVM_INSERTITEMW, 0u, (LPARAM)&insert);
+    if (NULL == h_item)
+    {
+        goto cleanup;
+    }
+    for (p_child = p_node->p_first_child; NULL != p_child; p_child = p_child->p_next_sibling)
+    {
+        gui_tree_insert(h_tree, h_item, p_child);
+    }
+
+cleanup:
+
+    return h_item;
+}
+
+static bool gui_build_document(file_t * p_file, media_format_t format, doc_node_t * p_root)
+{
+    bool ok = false;
+
+    if (FORMAT_MP4 == format)
+    {
+        ok = mp4_build_tree(p_file, p_root);
+    }
+    else if (FORMAT_AVI == format)
+    {
+        ok = avi_build_tree(p_file, p_root);
+    }
+    else
+    {
+        ok = mkv_build_tree(p_file, p_root);
+    }
+
+    return ok;
+}
+
+static void gui_read_tags(gui_state_t * p_state, file_t * p_file, media_format_t format)
+{
+    tag_set_free(&p_state->tags);
+    if (FORMAT_MP4 == format)
+    {
+        mp4_read_tags(p_file, &p_state->tags);
+    }
+    else if (FORMAT_AVI == format)
+    {
+        avi_read_tags(p_file, &p_state->tags);
+    }
+    else
+    {
+        mkv_read_tags(p_file, &p_state->tags);
+    }
+}
+
+static void gui_add_tag_summary(gui_state_t * p_state, media_format_t format, doc_node_t * p_root)
+{
+    doc_node_t * p_summary = NULL;
+    str_builder_t builder = { 0 };
+    uint32_t index = 0u;
+    const meta_key_t * p_key = NULL;
+    const wchar_t * p_value = NULL;
+
+    p_summary = doc_node_add(p_root, L"Metadata values (editable below)");
+    if (NULL == p_summary)
+    {
+        return;
+    }
+    for (index = 0u; index < meta_key_count(); index++)
+    {
+        p_key = meta_key_at(index);
+        if ((FORMAT_MKV == format) && (false == p_key->mkv_supported))
+        {
+            continue;
+        }
+        sb_text(&builder, p_key->p_name);
+        sb_text(&builder, L": ");
+        p_value = tag_set_get(&p_state->tags, p_key);
+        if (NULL != p_value)
+        {
+            sb_text(&builder, L"\"");
+            sb_text(&builder, p_value);
+            sb_text(&builder, L"\"");
+        }
+        else
+        {
+            sb_text(&builder, L"(not set)");
+        }
+        doc_node_adopt(p_summary, sb_take(&builder));
+    }
+}
+
+static void gui_sync_value(gui_state_t * p_state)
+{
+    LRESULT selection = 0;
+    const meta_key_t * p_key = NULL;
+    const wchar_t * p_value = NULL;
+
+    selection = SendMessageW(p_state->h_key_combo, CB_GETCURSEL, 0u, 0);
+    if (CB_ERR == selection)
+    {
+        return;
+    }
+    p_key = meta_key_at((uint32_t)selection);
+    if (NULL == p_key)
+    {
+        return;
+    }
+    p_value = tag_set_get(&p_state->tags, p_key);
+    SetWindowTextW(p_state->h_value_edit, (NULL != p_value) ? p_value : L"");
+}
+
+static void gui_update_title(gui_state_t * p_state)
+{
+    str_builder_t builder = { 0 };
+    wchar_t * p_title = NULL;
+
+    sb_text(&builder, GUI_WINDOW_TITLE);
+    if (NULL != p_state->p_path)
+    {
+        sb_text(&builder, L" - ");
+        sb_text(&builder, p_state->p_path);
+    }
+    p_title = sb_take(&builder);
+    if (NULL != p_title)
+    {
+        SetWindowTextW(p_state->h_main, p_title);
+    }
+    mem_free(p_title);
+}
+
+static bool gui_load_file(gui_state_t * p_state, const wchar_t * p_path)
+{
+    bool ok = false;
+    file_t input_file = { 0 };
+    media_format_t format = FORMAT_UNKNOWN;
+    doc_node_t * p_root = NULL;
+    str_builder_t builder = { 0 };
+    HTREEITEM h_root_item = NULL;
+    bool file_opened = false;
+
+    input_file.h_file = INVALID_HANDLE_VALUE;
+    if (false == file_open(p_path, false, &input_file))
+    {
+        gui_error_box(p_state, L"The file could not be opened for reading.");
+        goto cleanup;
+    }
+    file_opened = true;
+    format = format_detect(&input_file);
+    if (FORMAT_UNKNOWN == format)
+    {
+        gui_error_box(p_state, L"Unrecognized container format (supported: MP4/MOV, AVI, MKV/WebM).");
+        goto cleanup;
+    }
+    sb_text(&builder, format_display_name(format));
+    sb_text(&builder, L"  -  ");
+    sb_u64(&builder, input_file.size);
+    sb_text(&builder, L" bytes");
+    p_root = doc_node_create(L"");
+    if (NULL == p_root)
+    {
+        goto cleanup;
+    }
+    mem_free(p_root->p_text);
+    p_root->p_text = sb_take(&builder);
+    gui_read_tags(p_state, &input_file, format);
+    gui_add_tag_summary(p_state, format, p_root);
+    gui_build_document(&input_file, format, p_root);
+    file_close(&input_file);
+    file_opened = false;
+    mem_free(p_state->p_path);
+    p_state->p_path = str_duplicate(p_path);
+    p_state->format = format;
+    SendMessageW(p_state->h_tree, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(p_state->h_tree, TVM_DELETEITEM, 0u, (LPARAM)TVI_ROOT);
+    h_root_item = gui_tree_insert(p_state->h_tree, TVI_ROOT, p_root);
+    if (NULL != h_root_item)
+    {
+        SendMessageW(p_state->h_tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)h_root_item);
+        SendMessageW(p_state->h_tree, TVM_EXPAND, TVE_EXPAND, SendMessageW(p_state->h_tree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)h_root_item));
+    }
+    SendMessageW(p_state->h_tree, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(p_state->h_tree, NULL, TRUE);
+    gui_sync_value(p_state);
+    gui_update_title(p_state);
+    sb_text(&builder, L"Loaded: ");
+    sb_text(&builder, p_path);
+    gui_set_status(p_state, builder.p_data);
+    ok = true;
+
+cleanup:
+    if (true == file_opened)
+    {
+        file_close(&input_file);
+    }
+    doc_free(p_root);
+    sb_free(&builder);
+
+    return ok;
+}
+
+static bool gui_run_edit(gui_state_t * p_state, edit_request_t * p_request)
+{
+    bool ok = false;
+    file_t input_file = { 0 };
+
+    input_file.h_file = INVALID_HANDLE_VALUE;
+    if (FORMAT_MKV == p_state->format)
+    {
+        ok = mkv_edit(p_state->p_path, p_request);
+        goto cleanup;
+    }
+    if (false == file_open(p_state->p_path, false, &input_file))
+    {
+        con_write_line(L"Error: the file could not be reopened for editing.");
+        goto cleanup;
+    }
+    if (FORMAT_MP4 == p_state->format)
+    {
+        ok = mp4_edit(&input_file, p_request, p_state->p_path);
+    }
+    else
+    {
+        ok = avi_edit(&input_file, p_request, p_state->p_path);
+    }
+    file_close(&input_file);
+
+cleanup:
+
+    return ok;
+}
+
+static void gui_apply_edit(gui_state_t * p_state, bool remove_key)
+{
+    LRESULT selection = 0;
+    const meta_key_t * p_key = NULL;
+    wchar_t * p_value = NULL;
+    int32_t value_length = 0;
+    edit_item_t item = { 0 };
+    edit_request_t request = { 0 };
+    str_builder_t capture = { 0 };
+    str_builder_t status = { 0 };
+    bool ok = false;
+
+    if (NULL == p_state->p_path)
+    {
+        gui_set_status(p_state, L"Open a video file first.");
+        goto cleanup;
+    }
+    selection = SendMessageW(p_state->h_key_combo, CB_GETCURSEL, 0u, 0);
+    if (CB_ERR == selection)
+    {
+        goto cleanup;
+    }
+    p_key = meta_key_at((uint32_t)selection);
+    if (NULL == p_key)
+    {
+        goto cleanup;
+    }
+    value_length = GetWindowTextLengthW(p_state->h_value_edit);
+    if ((false == remove_key) && (0 >= value_length))
+    {
+        gui_error_box(p_state, L"Enter a value, or use Remove to delete the key.");
+        goto cleanup;
+    }
+    p_value = (wchar_t *)mem_alloc(((uint64_t)value_length + 1u) * sizeof(wchar_t));
+    if (NULL == p_value)
+    {
+        goto cleanup;
+    }
+    GetWindowTextW(p_state->h_value_edit, p_value, value_length + 1);
+    item.p_key = p_key;
+    item.p_value = p_value;
+    item.remove = remove_key;
+    request.p_items = &item;
+    request.count = 1u;
+    con_capture_begin(&capture);
+    ok = gui_run_edit(p_state, &request);
+    con_capture_end();
+    if (false == ok)
+    {
+        gui_error_box(p_state, (NULL != capture.p_data) ? capture.p_data : L"The edit failed.");
+        goto cleanup;
+    }
+    gui_load_file(p_state, p_state->p_path);
+    sb_text(&status, (true == remove_key) ? L"Removed: " : L"Updated: ");
+    sb_text(&status, p_key->p_name);
+    gui_set_status(p_state, status.p_data);
+
+cleanup:
+    con_capture_end();
+    sb_free(&capture);
+    sb_free(&status);
+    mem_free(p_value);
+}
+
+static void gui_open_dialog(gui_state_t * p_state)
+{
+    OPENFILENAMEW dialog = { 0 };
+    wchar_t * p_buffer = NULL;
+
+    p_buffer = (wchar_t *)mem_alloc(GUI_PATH_BUFFER_CHARS * sizeof(wchar_t));
+    if (NULL == p_buffer)
+    {
+        goto cleanup;
+    }
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = p_state->h_main;
+    dialog.lpstrFilter = L"Video files (*.mp4;*.m4v;*.mov;*.avi;*.mkv;*.webm)\0*.mp4;*.m4v;*.mov;*.avi;*.mkv;*.webm\0All files (*.*)\0*.*\0";
+    dialog.lpstrFile = p_buffer;
+    dialog.nMaxFile = GUI_PATH_BUFFER_CHARS;
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+    if (0 == GetOpenFileNameW(&dialog))
+    {
+        goto cleanup;
+    }
+    gui_load_file(p_state, p_buffer);
+
+cleanup:
+    mem_free(p_buffer);
+}
+
+static void gui_on_drop(gui_state_t * p_state, HDROP h_drop)
+{
+    wchar_t * p_buffer = NULL;
+    UINT copied = 0u;
+
+    p_buffer = (wchar_t *)mem_alloc(GUI_PATH_BUFFER_CHARS * sizeof(wchar_t));
+    if (NULL == p_buffer)
+    {
+        goto cleanup;
+    }
+    copied = DragQueryFileW(h_drop, 0u, p_buffer, GUI_PATH_BUFFER_CHARS);
+    if (0u != copied)
+    {
+        gui_load_file(p_state, p_buffer);
+    }
+
+cleanup:
+    DragFinish(h_drop);
+    mem_free(p_buffer);
+}
+
+static void gui_on_command(gui_state_t * p_state, uint32_t command_id)
+{
+    switch (command_id)
+    {
+        case IDM_OPEN:
+            gui_open_dialog(p_state);
+            break;
+        case IDM_EXIT:
+            DestroyWindow(p_state->h_main);
+            break;
+        case IDM_ABOUT:
+            MessageBoxW(p_state->h_main, L"Video Metadata Editor\r\n\r\nViews and edits MP4/MOV, AVI, and MKV/WebM metadata.\r\nBuilt directly on the Win32 API with no C runtime.", GUI_WINDOW_TITLE, MB_OK | MB_ICONINFORMATION);
+            break;
+        case IDC_SET_BUTTON:
+            gui_apply_edit(p_state, false);
+            break;
+        case IDC_REMOVE_BUTTON:
+            gui_apply_edit(p_state, true);
+            break;
+        default:
+            break;
+    }
+}
+
+static void gui_create_menu(HWND h_window)
+{
+    HMENU h_bar = NULL;
+    HMENU h_file = NULL;
+    HMENU h_help = NULL;
+
+    h_bar = CreateMenu();
+    h_file = CreatePopupMenu();
+    h_help = CreatePopupMenu();
+    if ((NULL == h_bar) || (NULL == h_file) || (NULL == h_help))
+    {
+        return;
+    }
+    AppendMenuW(h_file, MF_STRING, IDM_OPEN, L"&Open...");
+    AppendMenuW(h_file, MF_SEPARATOR, 0u, NULL);
+    AppendMenuW(h_file, MF_STRING, IDM_EXIT, L"E&xit");
+    AppendMenuW(h_help, MF_STRING, IDM_ABOUT, L"&About");
+    AppendMenuW(h_bar, MF_POPUP, (UINT_PTR)h_file, L"&File");
+    AppendMenuW(h_bar, MF_POPUP, (UINT_PTR)h_help, L"&Help");
+    SetMenu(h_window, h_bar);
+}
+
+/* The window procedure signature (4 parameters) is fixed by the Win32 API contract. */
+static LRESULT CALLBACK gui_window_proc(HWND h_window, UINT message, WPARAM w_param, LPARAM l_param)
+{
+    LRESULT result = 0;
+    gui_state_t * p_state = NULL;
+    CREATESTRUCTW * p_create = NULL;
+
+    if (WM_NCCREATE == message)
+    {
+        p_create = (CREATESTRUCTW *)l_param;
+        SetWindowLongPtrW(h_window, GWLP_USERDATA, (LONG_PTR)(uintptr_t)p_create->lpCreateParams);
+        result = DefWindowProcW(h_window, message, w_param, l_param);
+        goto cleanup;
+    }
+    p_state = gui_state_from_window(h_window);
+    if (NULL == p_state)
+    {
+        result = DefWindowProcW(h_window, message, w_param, l_param);
+        goto cleanup;
+    }
+    switch (message)
+    {
+        case WM_CREATE:
+            p_state->h_main = h_window;
+            gui_create_menu(h_window);
+            if (false == gui_create_children(p_state))
+            {
+                result = -1;
+                goto cleanup;
+            }
+            DragAcceptFiles(h_window, TRUE);
+            break;
+        case WM_SIZE:
+            gui_layout(p_state);
+            break;
+        case WM_COMMAND:
+            if ((IDC_KEY_COMBO == LOWORD(w_param)) && (CBN_SELCHANGE == HIWORD(w_param)))
+            {
+                gui_sync_value(p_state);
+            }
+            else
+            {
+                gui_on_command(p_state, (uint32_t)LOWORD(w_param));
+            }
+            break;
+        case WM_DROPFILES:
+            gui_on_drop(p_state, (HDROP)w_param);
+            break;
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            break;
+        default:
+            result = DefWindowProcW(h_window, message, w_param, l_param);
+            break;
+    }
+
+cleanup:
+
+    return result;
+}
+
+static HWND gui_create_main_window(gui_state_t * p_state)
+{
+    HWND h_window = NULL;
+    WNDCLASSEXW window_class = { 0 };
+
+    window_class.cbSize = sizeof(window_class);
+    window_class.style = CS_HREDRAW | CS_VREDRAW;
+    window_class.lpfnWndProc = gui_window_proc;
+    window_class.hInstance = GetModuleHandleW(NULL);
+    window_class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    window_class.hIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_APP_ICON));
+    window_class.hIconSm = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, GUI_SMALL_ICON_SIZE, GUI_SMALL_ICON_SIZE, 0u);
+    if (NULL == window_class.hIcon)
+    {
+        window_class.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    }
+    window_class.hbrBackground = (HBRUSH)(uintptr_t)(COLOR_BTNFACE + 1);
+    window_class.lpszClassName = GUI_CLASS_NAME;
+    if (0 == RegisterClassExW(&window_class))
+    {
+        goto cleanup;
+    }
+    h_window = CreateWindowExW(0u, GUI_CLASS_NAME, GUI_WINDOW_TITLE, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, GUI_DEFAULT_WIDTH, GUI_DEFAULT_HEIGHT, NULL, NULL, GetModuleHandleW(NULL), p_state);
+
+cleanup:
+
+    return h_window;
+}
+
+static void gui_load_startup_file(gui_state_t * p_state)
+{
+    int argument_count = 0;
+    wchar_t ** pp_arguments = NULL;
+    DWORD attributes = 0u;
+
+    pp_arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+    if (NULL == pp_arguments)
+    {
+        return;
+    }
+    if (2 <= argument_count)
+    {
+        attributes = GetFileAttributesW(pp_arguments[1]);
+        if ((INVALID_FILE_ATTRIBUTES != attributes) && (0u == (attributes & FILE_ATTRIBUTE_DIRECTORY)))
+        {
+            gui_load_file(p_state, pp_arguments[1]);
+        }
+        else
+        {
+            gui_error_box(p_state, L"The file given on the command line does not exist.");
+        }
+    }
+    LocalFree(pp_arguments);
+}
+
+void entry_gui(void)
+{
+    gui_state_t * p_state = NULL;
+    HWND h_window = NULL;
+    MSG message = { 0 };
+    INITCOMMONCONTROLSEX common_controls = { 0 };
+
+    con_init();
+    common_controls.dwSize = sizeof(common_controls);
+    common_controls.dwICC = ICC_TREEVIEW_CLASSES;
+    InitCommonControlsEx(&common_controls);
+    p_state = (gui_state_t *)mem_alloc(sizeof(gui_state_t));
+    if (NULL == p_state)
+    {
+        ExitProcess(1u);
+    }
+    h_window = gui_create_main_window(p_state);
+    if (NULL == h_window)
+    {
+        ExitProcess(1u);
+    }
+    ShowWindow(h_window, SW_SHOWDEFAULT);
+    UpdateWindow(h_window);
+    gui_load_startup_file(p_state);
+    while (0 < GetMessageW(&message, NULL, 0u, 0u))
+    {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    tag_set_free(&p_state->tags);
+    mem_free(p_state->p_path);
+    mem_free(p_state);
+    ExitProcess(0u);
+}
