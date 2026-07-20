@@ -80,8 +80,5 @@
     <None Include="res\app.manifest">
       <Filter>Resource Files</Filter>
     </None>
-    <None Include="tools\make_icon.ps1">
-      <Filter>Resource Files</Filter>
-    </None>
   </ItemGroup>
 </Project>

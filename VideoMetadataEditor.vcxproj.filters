@@ -85,8 +85,5 @@
     <None Include="tests\gen_tests.ps1">
       <Filter>Build Scripts</Filter>
     </None>
-    <None Include="tools\make_icon.ps1">
-      <Filter>Build Scripts</Filter>
-    </None>
   </ItemGroup>
 </Project>

@@ -136,7 +136,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="res\app.manifest" />
-    <None Include="tools\make_icon.ps1" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
