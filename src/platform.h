@@ -9,6 +9,7 @@
 #define MAKE_FOURCC(a, b, c, d) ((uint32_t)(uint8_t)(a) | ((uint32_t)(uint8_t)(b) << 8) | ((uint32_t)(uint8_t)(c) << 16) | ((uint32_t)(uint8_t)(d) << 24))
 
 #define PLATFORM_STRING_LENGTH_MAX (65535u)
+#define PLATFORM_ALLOC_LIMIT (0x40000000ull)
 #define PLATFORM_DECIMAL_DIGITS_MAX (24u)
 #define PLATFORM_HEX_DIGITS_MAX (16u)
 #define PLATFORM_FOURCC_CHAR_COUNT (4u)

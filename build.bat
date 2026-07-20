@@ -36,10 +36,12 @@ if errorlevel 1 exit /b 1
 
 set "SHARED_OBJS=build\platform.obj build\meta_keys.obj build\doc.obj build\format.obj build\mp4.obj build\avi.obj build\mkv.obj build\app.res"
 
-link /NOLOGO /NODEFAULTLIB /SUBSYSTEM:CONSOLE /ENTRY:entry_main /OUT:build\vmeta.exe %SHARED_OBJS% build\main.obj kernel32.lib shell32.lib
+set "HARDEN=/DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT"
+
+link /NOLOGO /NODEFAULTLIB %HARDEN% /SUBSYSTEM:CONSOLE /ENTRY:entry_main /OUT:build\vmeta.exe %SHARED_OBJS% build\main.obj kernel32.lib shell32.lib
 if errorlevel 1 exit /b 1
 
-link /NOLOGO /NODEFAULTLIB /SUBSYSTEM:WINDOWS /ENTRY:entry_gui /MANIFEST:EMBED /MANIFESTINPUT:res\app.manifest /OUT:build\vmetagui.exe %SHARED_OBJS% build\gui_main.obj kernel32.lib shell32.lib user32.lib gdi32.lib comctl32.lib comdlg32.lib
+link /NOLOGO /NODEFAULTLIB %HARDEN% /SUBSYSTEM:WINDOWS /ENTRY:entry_gui /MANIFEST:EMBED /MANIFESTINPUT:res\app.manifest /OUT:build\vmetagui.exe %SHARED_OBJS% build\gui_main.obj kernel32.lib shell32.lib user32.lib gdi32.lib comctl32.lib comdlg32.lib dwmapi.lib uxtheme.lib
 if errorlevel 1 exit /b 1
 
 echo Build succeeded: build\vmeta.exe and build\vmetagui.exe

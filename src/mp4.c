@@ -458,6 +458,10 @@ static void mp4_add_tkhd(doc_node_t * p_node, const byte_span_t * p_payload)
     version = p_payload->p_data[0];
     if (1u == version)
     {
+        if (36u > p_payload->size)
+        {
+            return;
+        }
         track_id = be_read_u32(&p_payload->p_data[20]);
         duration = be_read_u64(&p_payload->p_data[28]);
     }
@@ -512,7 +516,7 @@ static void mp4_add_mdhd(doc_node_t * p_node, const byte_span_t * p_payload)
     version = p_payload->p_data[0];
     if (1u == version)
     {
-        if (30u > p_payload->size)
+        if (34u > p_payload->size)
         {
             return;
         }

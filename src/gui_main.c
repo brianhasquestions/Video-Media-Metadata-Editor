@@ -6,6 +6,8 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <dwmapi.h>
+#include <uxtheme.h>
 
 #define GUI_CLASS_NAME L"VMetaMainWindow"
 #define GUI_WINDOW_TITLE L"Video Metadata Editor"
@@ -22,6 +24,19 @@
 #define GUI_LABEL_TEXT_OFFSET (4)
 #define GUI_PATH_BUFFER_CHARS (32768u)
 #define GUI_SMALL_ICON_SIZE (16)
+#define GUI_COLOR_WINDOW (RGB(20, 22, 28))
+#define GUI_COLOR_FIELD (RGB(30, 33, 42))
+#define GUI_COLOR_TEXT (RGB(230, 233, 240))
+#define GUI_COLOR_MUTED (RGB(150, 158, 175))
+#define GUI_COLOR_ACCENT (RGB(91, 140, 255))
+#define GUI_COLOR_ACCENT_DOWN (RGB(66, 105, 200))
+#define GUI_COLOR_SECONDARY (RGB(58, 63, 78))
+#define GUI_COLOR_TREE_LINES (RGB(70, 76, 92))
+#define GUI_FONT_HEIGHT (-14)
+#define GUI_COMBO_ITEM_HEIGHT (20u)
+#define GUI_BUTTON_RADIUS (6)
+#define GUI_BUTTON_TEXT_MAX (64)
+#define GUI_DWMWA_USE_IMMERSIVE_DARK_MODE (20u)
 
 #define IDC_TREE (100)
 #define IDC_KEY_COMBO (101)
@@ -29,14 +44,13 @@
 #define IDC_SET_BUTTON (103)
 #define IDC_REMOVE_BUTTON (104)
 #define IDC_STATUS (105)
-#define IDM_OPEN (200)
-#define IDM_EXIT (201)
-#define IDM_ABOUT (202)
+#define IDC_OPEN_BUTTON (106)
 
 typedef struct
 {
     HWND h_main;
     HWND h_tree;
+    HWND h_open_button;
     HWND h_key_label;
     HWND h_key_combo;
     HWND h_value_label;
@@ -45,6 +59,8 @@ typedef struct
     HWND h_remove_button;
     HWND h_status;
     HFONT h_font;
+    HBRUSH h_window_brush;
+    HBRUSH h_field_brush;
     wchar_t * p_path;
     media_format_t format;
     tag_set_t tags;
@@ -79,19 +95,19 @@ static HWND gui_make_control(gui_state_t * p_state, const wchar_t * p_class_name
 
     if (true == str_equals(p_class_name, WC_TREEVIEWW))
     {
-        style |= WS_BORDER | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS;
+        style |= TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS;
     }
     if (true == str_equals(p_class_name, L"COMBOBOX"))
     {
-        style |= CBS_DROPDOWNLIST | WS_VSCROLL;
+        style |= CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL;
     }
     if (true == str_equals(p_class_name, L"EDIT"))
     {
-        style |= WS_BORDER | ES_AUTOHSCROLL;
+        style |= ES_AUTOHSCROLL;
     }
     if (true == str_equals(p_class_name, L"BUTTON"))
     {
-        style |= BS_PUSHBUTTON;
+        style |= BS_OWNERDRAW;
     }
     h_control = CreateWindowExW(0u, p_class_name, p_text, style, 0, 0, 10, 10, p_state->h_main, NULL, GetModuleHandleW(NULL), NULL);
     if (NULL != h_control)
@@ -116,8 +132,13 @@ static bool gui_create_children(gui_state_t * p_state)
     uint32_t index = 0u;
     const meta_key_t * p_key = NULL;
 
-    p_state->h_font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    p_state->h_font = CreateFontW(GUI_FONT_HEIGHT, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    if (NULL == p_state->h_font)
+    {
+        p_state->h_font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    }
     p_state->h_tree = gui_make_control(p_state, WC_TREEVIEWW, L"");
+    p_state->h_open_button = gui_make_control(p_state, L"BUTTON", L"Open...");
     p_state->h_key_label = gui_make_control(p_state, L"STATIC", L"Key:");
     p_state->h_key_combo = gui_make_control(p_state, L"COMBOBOX", L"");
     p_state->h_value_label = gui_make_control(p_state, L"STATIC", L"Value:");
@@ -130,11 +151,16 @@ static bool gui_create_children(gui_state_t * p_state)
         goto cleanup;
     }
     gui_assign_control_id(p_state->h_tree, IDC_TREE);
+    gui_assign_control_id(p_state->h_open_button, IDC_OPEN_BUTTON);
     gui_assign_control_id(p_state->h_key_combo, IDC_KEY_COMBO);
     gui_assign_control_id(p_state->h_value_edit, IDC_VALUE_EDIT);
     gui_assign_control_id(p_state->h_set_button, IDC_SET_BUTTON);
     gui_assign_control_id(p_state->h_remove_button, IDC_REMOVE_BUTTON);
     gui_assign_control_id(p_state->h_status, IDC_STATUS);
+    SendMessageW(p_state->h_tree, TVM_SETBKCOLOR, 0u, (LPARAM)GUI_COLOR_FIELD);
+    SendMessageW(p_state->h_tree, TVM_SETTEXTCOLOR, 0u, (LPARAM)GUI_COLOR_TEXT);
+    SendMessageW(p_state->h_tree, TVM_SETLINECOLOR, 0u, (LPARAM)GUI_COLOR_TREE_LINES);
+    SetWindowTheme(p_state->h_tree, L"DarkMode_Explorer", NULL);
     for (index = 0u; index < meta_key_count(); index++)
     {
         p_key = meta_key_at(index);
@@ -165,6 +191,8 @@ static void gui_layout(gui_state_t * p_state)
     panel_top = status_top - GUI_PANEL_HEIGHT + GUI_MARGIN;
     MoveWindow(p_state->h_tree, GUI_MARGIN, GUI_MARGIN, client.right - (2 * GUI_MARGIN), panel_top - (2 * GUI_MARGIN), TRUE);
     cursor_x = GUI_MARGIN;
+    MoveWindow(p_state->h_open_button, cursor_x, panel_top, GUI_BUTTON_WIDTH, GUI_CONTROL_HEIGHT, TRUE);
+    cursor_x += GUI_BUTTON_WIDTH + (2 * GUI_MARGIN);
     MoveWindow(p_state->h_key_label, cursor_x, panel_top + GUI_LABEL_TEXT_OFFSET, GUI_LABEL_WIDTH, GUI_CONTROL_HEIGHT, TRUE);
     cursor_x += GUI_LABEL_WIDTH;
     MoveWindow(p_state->h_key_combo, cursor_x, panel_top, GUI_COMBO_WIDTH, GUI_COMBO_LIST_HEIGHT, TRUE);
@@ -551,14 +579,8 @@ static void gui_on_command(gui_state_t * p_state, uint32_t command_id)
 {
     switch (command_id)
     {
-        case IDM_OPEN:
+        case IDC_OPEN_BUTTON:
             gui_open_dialog(p_state);
-            break;
-        case IDM_EXIT:
-            DestroyWindow(p_state->h_main);
-            break;
-        case IDM_ABOUT:
-            MessageBoxW(p_state->h_main, L"Video Metadata Editor\r\n\r\nViews and edits MP4/MOV, AVI, and MKV/WebM metadata.\r\nBuilt directly on the Win32 API with no C runtime.", GUI_WINDOW_TITLE, MB_OK | MB_ICONINFORMATION);
             break;
         case IDC_SET_BUTTON:
             gui_apply_edit(p_state, false);
@@ -571,26 +593,112 @@ static void gui_on_command(gui_state_t * p_state, uint32_t command_id)
     }
 }
 
-static void gui_create_menu(HWND h_window)
+static void gui_draw_button(gui_state_t * p_state, const DRAWITEMSTRUCT * p_draw)
 {
-    HMENU h_bar = NULL;
-    HMENU h_file = NULL;
-    HMENU h_help = NULL;
+    HBRUSH h_fill = NULL;
+    COLORREF fill_color = 0u;
+    wchar_t * p_text = NULL;
+    RECT text_rect = { 0 };
 
-    h_bar = CreateMenu();
-    h_file = CreatePopupMenu();
-    h_help = CreatePopupMenu();
-    if ((NULL == h_bar) || (NULL == h_file) || (NULL == h_help))
+    (void)p_state;
+    fill_color = (IDC_SET_BUTTON == p_draw->CtlID) ? GUI_COLOR_ACCENT : GUI_COLOR_SECONDARY;
+    if (0u != (p_draw->itemState & ODS_SELECTED))
+    {
+        fill_color = GUI_COLOR_ACCENT_DOWN;
+    }
+    FillRect(p_draw->hDC, &p_draw->rcItem, p_state->h_window_brush);
+    h_fill = CreateSolidBrush(fill_color);
+    if (NULL == h_fill)
     {
         return;
     }
-    AppendMenuW(h_file, MF_STRING, IDM_OPEN, L"&Open...");
-    AppendMenuW(h_file, MF_SEPARATOR, 0u, NULL);
-    AppendMenuW(h_file, MF_STRING, IDM_EXIT, L"E&xit");
-    AppendMenuW(h_help, MF_STRING, IDM_ABOUT, L"&About");
-    AppendMenuW(h_bar, MF_POPUP, (UINT_PTR)h_file, L"&File");
-    AppendMenuW(h_bar, MF_POPUP, (UINT_PTR)h_help, L"&Help");
-    SetMenu(h_window, h_bar);
+    SelectObject(p_draw->hDC, h_fill);
+    SelectObject(p_draw->hDC, GetStockObject(NULL_PEN));
+    RoundRect(p_draw->hDC, p_draw->rcItem.left, p_draw->rcItem.top, p_draw->rcItem.right + 1, p_draw->rcItem.bottom + 1, GUI_BUTTON_RADIUS, GUI_BUTTON_RADIUS);
+    p_text = (wchar_t *)mem_alloc(GUI_BUTTON_TEXT_MAX * sizeof(wchar_t));
+    if (NULL != p_text)
+    {
+        GetWindowTextW(p_draw->hwndItem, p_text, GUI_BUTTON_TEXT_MAX);
+        SetBkMode(p_draw->hDC, TRANSPARENT);
+        SetTextColor(p_draw->hDC, GUI_COLOR_TEXT);
+        text_rect = p_draw->rcItem;
+        DrawTextW(p_draw->hDC, p_text, -1, &text_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    mem_free(p_text);
+    DeleteObject(h_fill);
+}
+
+static void gui_draw_combo_item(gui_state_t * p_state, const DRAWITEMSTRUCT * p_draw)
+{
+    HBRUSH h_fill = NULL;
+    wchar_t * p_text = NULL;
+    LRESULT text_length = 0;
+    RECT text_rect = { 0 };
+    bool selected = false;
+
+    selected = (0u != (p_draw->itemState & ODS_SELECTED));
+    h_fill = CreateSolidBrush(selected ? GUI_COLOR_ACCENT : GUI_COLOR_FIELD);
+    if (NULL == h_fill)
+    {
+        return;
+    }
+    FillRect(p_draw->hDC, &p_draw->rcItem, h_fill);
+    if ((int)p_draw->itemID < 0)
+    {
+        goto cleanup;
+    }
+    text_length = SendMessageW(p_state->h_key_combo, CB_GETLBTEXTLEN, p_draw->itemID, 0);
+    if ((CB_ERR == text_length) || (GUI_BUTTON_TEXT_MAX <= text_length))
+    {
+        goto cleanup;
+    }
+    p_text = (wchar_t *)mem_alloc(((uint64_t)text_length + 1u) * sizeof(wchar_t));
+    if (NULL == p_text)
+    {
+        goto cleanup;
+    }
+    SendMessageW(p_state->h_key_combo, CB_GETLBTEXT, p_draw->itemID, (LPARAM)p_text);
+    SetBkMode(p_draw->hDC, TRANSPARENT);
+    SetTextColor(p_draw->hDC, GUI_COLOR_TEXT);
+    text_rect = p_draw->rcItem;
+    text_rect.left += GUI_MARGIN / 2;
+    DrawTextW(p_draw->hDC, p_text, -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+cleanup:
+    mem_free(p_text);
+    DeleteObject(h_fill);
+}
+
+static void gui_on_draw_item(gui_state_t * p_state, const DRAWITEMSTRUCT * p_draw)
+{
+    if (ODT_BUTTON == p_draw->CtlType)
+    {
+        gui_draw_button(p_state, p_draw);
+    }
+    if (ODT_COMBOBOX == p_draw->CtlType)
+    {
+        gui_draw_combo_item(p_state, p_draw);
+    }
+}
+
+static LRESULT gui_on_control_color(gui_state_t * p_state, UINT message, HDC h_device)
+{
+    LRESULT result = 0;
+
+    if ((WM_CTLCOLOREDIT == message) || (WM_CTLCOLORLISTBOX == message))
+    {
+        SetTextColor(h_device, GUI_COLOR_TEXT);
+        SetBkColor(h_device, GUI_COLOR_FIELD);
+        result = (LRESULT)(uintptr_t)p_state->h_field_brush;
+    }
+    else
+    {
+        SetTextColor(h_device, (WM_CTLCOLORSTATIC == message) ? GUI_COLOR_MUTED : GUI_COLOR_TEXT);
+        SetBkColor(h_device, GUI_COLOR_WINDOW);
+        result = (LRESULT)(uintptr_t)p_state->h_window_brush;
+    }
+
+    return result;
 }
 
 /* The window procedure signature (4 parameters) is fixed by the Win32 API contract. */
@@ -599,6 +707,7 @@ static LRESULT CALLBACK gui_window_proc(HWND h_window, UINT message, WPARAM w_pa
     LRESULT result = 0;
     gui_state_t * p_state = NULL;
     CREATESTRUCTW * p_create = NULL;
+    BOOL dark_mode = FALSE;
 
     if (WM_NCCREATE == message)
     {
@@ -617,7 +726,8 @@ static LRESULT CALLBACK gui_window_proc(HWND h_window, UINT message, WPARAM w_pa
     {
         case WM_CREATE:
             p_state->h_main = h_window;
-            gui_create_menu(h_window);
+            dark_mode = TRUE;
+            DwmSetWindowAttribute(h_window, GUI_DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_mode, sizeof(dark_mode));
             if (false == gui_create_children(p_state))
             {
                 result = -1;
@@ -627,6 +737,20 @@ static LRESULT CALLBACK gui_window_proc(HWND h_window, UINT message, WPARAM w_pa
             break;
         case WM_SIZE:
             gui_layout(p_state);
+            break;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORBTN:
+            result = gui_on_control_color(p_state, message, (HDC)w_param);
+            break;
+        case WM_DRAWITEM:
+            gui_on_draw_item(p_state, (const DRAWITEMSTRUCT *)l_param);
+            result = TRUE;
+            break;
+        case WM_MEASUREITEM:
+            ((MEASUREITEMSTRUCT *)l_param)->itemHeight = GUI_COMBO_ITEM_HEIGHT;
+            result = TRUE;
             break;
         case WM_COMMAND:
             if ((IDC_KEY_COMBO == LOWORD(w_param)) && (CBN_SELCHANGE == HIWORD(w_param)))
@@ -659,6 +783,12 @@ static HWND gui_create_main_window(gui_state_t * p_state)
     HWND h_window = NULL;
     WNDCLASSEXW window_class = { 0 };
 
+    p_state->h_window_brush = CreateSolidBrush(GUI_COLOR_WINDOW);
+    p_state->h_field_brush = CreateSolidBrush(GUI_COLOR_FIELD);
+    if ((NULL == p_state->h_window_brush) || (NULL == p_state->h_field_brush))
+    {
+        goto cleanup;
+    }
     window_class.cbSize = sizeof(window_class);
     window_class.style = CS_HREDRAW | CS_VREDRAW;
     window_class.lpfnWndProc = gui_window_proc;
@@ -670,7 +800,7 @@ static HWND gui_create_main_window(gui_state_t * p_state)
     {
         window_class.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
     }
-    window_class.hbrBackground = (HBRUSH)(uintptr_t)(COLOR_BTNFACE + 1);
+    window_class.hbrBackground = p_state->h_window_brush;
     window_class.lpszClassName = GUI_CLASS_NAME;
     if (0 == RegisterClassExW(&window_class))
     {
@@ -739,6 +869,14 @@ void entry_gui(void)
         DispatchMessageW(&message);
     }
     tag_set_free(&p_state->tags);
+    if (NULL != p_state->h_window_brush)
+    {
+        DeleteObject(p_state->h_window_brush);
+    }
+    if (NULL != p_state->h_field_brush)
+    {
+        DeleteObject(p_state->h_field_brush);
+    }
     mem_free(p_state->p_path);
     mem_free(p_state);
     ExitProcess(0u);

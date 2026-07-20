@@ -160,6 +160,10 @@ static bool avi_read_chunk(file_t * p_file, const avi_range_t * p_range, avi_chu
     {
         goto cleanup;
     }
+    if (p_chunk->payload_offset > p_chunk->end)
+    {
+        goto cleanup;
+    }
     p_chunk->valid = true;
     ok = true;
 

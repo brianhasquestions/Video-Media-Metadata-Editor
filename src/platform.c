@@ -416,6 +416,10 @@ static bool buf_reserve(byte_buffer_t * p_buffer, uint64_t needed_capacity)
         ok = true;
         goto cleanup;
     }
+    if (PLATFORM_ALLOC_LIMIT < needed_capacity)
+    {
+        goto cleanup;
+    }
     new_capacity = (0u == p_buffer->capacity) ? 64u : p_buffer->capacity;
     while (new_capacity < needed_capacity)
     {
@@ -929,6 +933,10 @@ static bool sb_reserve(str_builder_t * p_builder, uint64_t needed_chars)
     if (needed_chars <= p_builder->capacity)
     {
         ok = true;
+        goto cleanup;
+    }
+    if (PLATFORM_ALLOC_LIMIT < needed_chars)
+    {
         goto cleanup;
     }
     new_capacity = (0u == p_builder->capacity) ? 64u : p_builder->capacity;
