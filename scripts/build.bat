@@ -2,6 +2,9 @@
 setlocal enabledelayedexpansion
 
 rem Builds vmeta.exe (console) and vmetagui.exe (GUI): /W4 warnings, /O1 size optimization, no CRT (Win32 API only, x64).
+rem Runs from the repository root regardless of where it is invoked from.
+
+pushd "%~dp0.."
 
 if not exist build mkdir build
 
@@ -45,3 +48,4 @@ link /NOLOGO /NODEFAULTLIB %HARDEN% /SUBSYSTEM:WINDOWS /ENTRY:entry_gui /MANIFES
 if errorlevel 1 exit /b 1
 
 echo Build succeeded: build\vmeta.exe and build\vmetagui.exe
+popd

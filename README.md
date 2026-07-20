@@ -36,7 +36,7 @@ Requires Visual Studio with the C++ x64 toolset.
 Debug and Release, output under `build\`. Sources and headers are organized into Solution Explorer
 filters.
 
-**Command line:** run `build.bat` (locates MSVC via `vswhere`, or use any x64 developer prompt).
+**Command line:** run `scripts\build.bat` (locates MSVC via `vswhere`, or use any x64 developer prompt).
 Produces `build\vmeta.exe` and `build\vmetagui.exe`.
 
 Both paths compile at `/W4` (warning-free), optimize for size (`/O1`), and build with **no CRT**:
@@ -74,31 +74,6 @@ Editing rewrites MP4 and AVI files through a temporary file that atomically repl
 Matroska edits are performed in place (title relocation appends a rebuilt SegmentInfo and voids the
 old one, so the file only ever grows by a few dozen bytes). Fragmented MP4 (`moof`) and multi-RIFF
 OpenDML AVI files are refused for editing rather than risk corruption.
-
-## Layout
-
-| Path | Purpose |
-|---|---|
-| `src/platform.h/.c` | Win32-only foundation: heap allocation, bounded strings, string builder (all formatting), byte buffers with splicing, endian readers, chunked file I/O, console output (capturable for the GUI) |
-| `src/doc.h/.c` | Generic document tree built by parsers, printed by the CLI, displayed by the GUI |
-| `src/format.h/.c` | Signature-based container detection, including named unsupported formats |
-| `src/meta_keys.h/.c` | Key table (name -> per-container mapping) and tag-value sets |
-| `src/mp4.h/.c` | ISO-BMFF parser, tree builder, `ilst` editor with `stco`/`co64` patching |
-| `src/avi.h/.c` | RIFF parser, tree builder, INFO editor |
-| `src/mkv.h/.c` | EBML parser, SeekHead-indexed tree builder, in-place title editor with SegmentInfo relocation |
-| `src/main.h/.c` | Console entry point, argument validation, dispatch |
-| `src/gui_main.h/.c` | GUI entry point: window, menu, tree view, edit panel, file dialog, drag-and-drop |
-| `res/` | Application icon, version-info resource script, GUI manifest |
-| `tools/make_icon.ps1` | Regenerates the multi-resolution icon |
-| `tests/gen_tests.ps1` | Generates minimal MP4/AVI/MKV fixtures |
-
-## Coding standard
-
-Barr-C derived: Yoda comparisons, Allman braces, `goto`-based cleanup, all variables initialized at
-declaration, `#define`d constants for every magic number, at most 3 parameters per function
-(context structs otherwise; the Win32 `WndProc` signature is the one API-mandated exception),
-heap-only buffers, no unsafe string functions, comments only in headers as
-`Summary:/Inputs:/Outputs:` blocks, and immediate command-line validation.
 
 ## Limitations
 

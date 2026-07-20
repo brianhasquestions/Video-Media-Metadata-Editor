@@ -126,7 +126,7 @@
     <ResourceCompile Include="res\app.rc" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="build.bat" />
+    <None Include="scripts\build.bat" />
     <None Include="README.md" />
     <None Include="tests\gen_tests.ps1" />
     <None Include="tools\make_icon.ps1" />
