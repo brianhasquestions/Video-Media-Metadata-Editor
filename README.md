@@ -46,11 +46,15 @@ configurations disable `/RTC` and Just My Code (both require CRT support) but ke
 
 ## GUI usage
 
-Run `vmetagui.exe`, open a file (File > Open, drag-and-drop, or a command-line argument). The tree
-opens with a **Metadata values** branch showing every editable key's current value, followed by the
-complete header tree. Selecting a key in the bottom panel fills the Value box with its current
-value; **Set** writes it, **Remove** deletes it. The tree reloads after every edit, and errors
-(including why an edit was refused) appear in message boxes.
+Run `vmetagui.exe`, open a file (the **Open** button, drag-and-drop, or a command-line argument).
+The tree opens with a **Metadata values** branch showing every editable key's current value,
+followed by the complete header tree. Selecting a key in the bottom panel fills the Value box with
+its current value; **Set** writes it, **Remove** deletes it. The tree reloads after every edit,
+and errors (including why an edit was refused) appear in message boxes.
+
+The interface ships with sleek dark and light themes - the **Light**/**Dark** button in the bottom
+panel switches live (window, tree, controls, and title bar), and the choice is remembered per user
+across runs.
 
 ## Command-line usage
 

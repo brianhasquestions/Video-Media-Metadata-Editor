@@ -24,15 +24,9 @@
 #define GUI_LABEL_TEXT_OFFSET (4)
 #define GUI_PATH_BUFFER_CHARS (32768u)
 #define GUI_SMALL_ICON_SIZE (16)
-#define GUI_COLOR_WINDOW (RGB(20, 22, 28))
-#define GUI_COLOR_FIELD (RGB(30, 33, 42))
-#define GUI_COLOR_TEXT (RGB(230, 233, 240))
-#define GUI_COLOR_MUTED (RGB(150, 158, 175))
-#define GUI_COLOR_ACCENT (RGB(91, 140, 255))
-#define GUI_COLOR_ACCENT_DOWN (RGB(66, 105, 200))
-#define GUI_COLOR_SECONDARY (RGB(58, 63, 78))
-#define GUI_COLOR_TREE_LINES (RGB(70, 76, 92))
 #define GUI_FONT_HEIGHT (-14)
+#define GUI_REGISTRY_KEY L"Software\\VideoMetadataEditor"
+#define GUI_REGISTRY_DARK_VALUE L"DarkMode"
 #define GUI_COMBO_ITEM_HEIGHT (20u)
 #define GUI_BUTTON_RADIUS (6)
 #define GUI_BUTTON_TEXT_MAX (64)
@@ -45,6 +39,31 @@
 #define IDC_REMOVE_BUTTON (104)
 #define IDC_STATUS (105)
 #define IDC_OPEN_BUTTON (106)
+#define IDC_THEME_BUTTON (107)
+
+typedef struct
+{
+    COLORREF window_color;
+    COLORREF field_color;
+    COLORREF text_color;
+    COLORREF muted_color;
+    COLORREF accent_color;
+    COLORREF accent_down_color;
+    COLORREF secondary_color;
+    COLORREF tree_line_color;
+} gui_palette_t;
+
+static const gui_palette_t g_dark_palette =
+{
+    RGB(20, 22, 28), RGB(30, 33, 42), RGB(230, 233, 240), RGB(150, 158, 175),
+    RGB(91, 140, 255), RGB(66, 105, 200), RGB(58, 63, 78), RGB(70, 76, 92),
+};
+
+static const gui_palette_t g_light_palette =
+{
+    RGB(243, 244, 247), RGB(255, 255, 255), RGB(28, 32, 40), RGB(96, 104, 120),
+    RGB(59, 111, 224), RGB(41, 84, 180), RGB(108, 117, 136), RGB(200, 205, 214),
+};
 
 typedef struct
 {
@@ -57,14 +76,83 @@ typedef struct
     HWND h_value_edit;
     HWND h_set_button;
     HWND h_remove_button;
+    HWND h_theme_button;
     HWND h_status;
     HFONT h_font;
     HBRUSH h_window_brush;
     HBRUSH h_field_brush;
+    const gui_palette_t * p_palette;
+    bool dark_mode;
     wchar_t * p_path;
     media_format_t format;
     tag_set_t tags;
 } gui_state_t;
+
+static bool gui_load_theme_preference(void)
+{
+    bool dark_mode = true;
+    DWORD value = 1u;
+    DWORD value_size = 0u;
+
+    value_size = sizeof(value);
+    if (ERROR_SUCCESS == RegGetValueW(HKEY_CURRENT_USER, GUI_REGISTRY_KEY, GUI_REGISTRY_DARK_VALUE, RRF_RT_REG_DWORD, NULL, &value, &value_size))
+    {
+        dark_mode = (0u != value);
+    }
+
+    return dark_mode;
+}
+
+static void gui_save_theme_preference(bool dark_mode)
+{
+    HKEY h_key = NULL;
+    DWORD value = 0u;
+
+    if (ERROR_SUCCESS != RegCreateKeyExW(HKEY_CURRENT_USER, GUI_REGISTRY_KEY, 0u, NULL, 0u, KEY_SET_VALUE, NULL, &h_key, NULL))
+    {
+        return;
+    }
+    value = (true == dark_mode) ? 1u : 0u;
+    RegSetValueExW(h_key, GUI_REGISTRY_DARK_VALUE, 0u, REG_DWORD, (const BYTE *)&value, sizeof(value));
+    RegCloseKey(h_key);
+}
+
+static void gui_apply_theme(gui_state_t * p_state)
+{
+    HBRUSH h_old_window = NULL;
+    HBRUSH h_old_field = NULL;
+    BOOL dark_flag = FALSE;
+
+    p_state->p_palette = (true == p_state->dark_mode) ? &g_dark_palette : &g_light_palette;
+    h_old_window = p_state->h_window_brush;
+    h_old_field = p_state->h_field_brush;
+    p_state->h_window_brush = CreateSolidBrush(p_state->p_palette->window_color);
+    p_state->h_field_brush = CreateSolidBrush(p_state->p_palette->field_color);
+    if ((NULL == p_state->h_window_brush) || (NULL == p_state->h_field_brush))
+    {
+        p_state->h_window_brush = (NULL != p_state->h_window_brush) ? p_state->h_window_brush : h_old_window;
+        p_state->h_field_brush = (NULL != p_state->h_field_brush) ? p_state->h_field_brush : h_old_field;
+
+        return;
+    }
+    SetClassLongPtrW(p_state->h_main, GCLP_HBRBACKGROUND, (LONG_PTR)(uintptr_t)p_state->h_window_brush);
+    if (NULL != h_old_window)
+    {
+        DeleteObject(h_old_window);
+    }
+    if (NULL != h_old_field)
+    {
+        DeleteObject(h_old_field);
+    }
+    dark_flag = (true == p_state->dark_mode) ? TRUE : FALSE;
+    DwmSetWindowAttribute(p_state->h_main, GUI_DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_flag, sizeof(dark_flag));
+    SendMessageW(p_state->h_tree, TVM_SETBKCOLOR, 0u, (LPARAM)p_state->p_palette->field_color);
+    SendMessageW(p_state->h_tree, TVM_SETTEXTCOLOR, 0u, (LPARAM)p_state->p_palette->text_color);
+    SendMessageW(p_state->h_tree, TVM_SETLINECOLOR, 0u, (LPARAM)p_state->p_palette->tree_line_color);
+    SetWindowTheme(p_state->h_tree, (true == p_state->dark_mode) ? L"DarkMode_Explorer" : L"Explorer", NULL);
+    SetWindowTextW(p_state->h_theme_button, (true == p_state->dark_mode) ? L"Light" : L"Dark");
+    RedrawWindow(p_state->h_main, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+}
 
 static gui_state_t * gui_state_from_window(HWND h_window)
 {
@@ -145,6 +233,7 @@ static bool gui_create_children(gui_state_t * p_state)
     p_state->h_value_edit = gui_make_control(p_state, L"EDIT", L"");
     p_state->h_set_button = gui_make_control(p_state, L"BUTTON", L"Set");
     p_state->h_remove_button = gui_make_control(p_state, L"BUTTON", L"Remove");
+    p_state->h_theme_button = gui_make_control(p_state, L"BUTTON", L"Light");
     p_state->h_status = gui_make_control(p_state, L"STATIC", L"Open a video file (File > Open) or drop one onto the window.");
     if ((NULL == p_state->h_tree) || (NULL == p_state->h_key_combo) || (NULL == p_state->h_value_edit) || (NULL == p_state->h_set_button) || (NULL == p_state->h_remove_button) || (NULL == p_state->h_status))
     {
@@ -156,11 +245,8 @@ static bool gui_create_children(gui_state_t * p_state)
     gui_assign_control_id(p_state->h_value_edit, IDC_VALUE_EDIT);
     gui_assign_control_id(p_state->h_set_button, IDC_SET_BUTTON);
     gui_assign_control_id(p_state->h_remove_button, IDC_REMOVE_BUTTON);
+    gui_assign_control_id(p_state->h_theme_button, IDC_THEME_BUTTON);
     gui_assign_control_id(p_state->h_status, IDC_STATUS);
-    SendMessageW(p_state->h_tree, TVM_SETBKCOLOR, 0u, (LPARAM)GUI_COLOR_FIELD);
-    SendMessageW(p_state->h_tree, TVM_SETTEXTCOLOR, 0u, (LPARAM)GUI_COLOR_TEXT);
-    SendMessageW(p_state->h_tree, TVM_SETLINECOLOR, 0u, (LPARAM)GUI_COLOR_TREE_LINES);
-    SetWindowTheme(p_state->h_tree, L"DarkMode_Explorer", NULL);
     for (index = 0u; index < meta_key_count(); index++)
     {
         p_key = meta_key_at(index);
@@ -199,7 +285,7 @@ static void gui_layout(gui_state_t * p_state)
     cursor_x += GUI_COMBO_WIDTH + GUI_MARGIN;
     MoveWindow(p_state->h_value_label, cursor_x, panel_top + GUI_LABEL_TEXT_OFFSET, GUI_LABEL_WIDTH + 8, GUI_CONTROL_HEIGHT, TRUE);
     cursor_x += GUI_LABEL_WIDTH + 8;
-    buttons_width = (2 * GUI_BUTTON_WIDTH) + (3 * GUI_MARGIN);
+    buttons_width = (3 * GUI_BUTTON_WIDTH) + (4 * GUI_MARGIN);
     edit_width = client.right - cursor_x - buttons_width - GUI_MARGIN;
     if (40 > edit_width)
     {
@@ -210,6 +296,8 @@ static void gui_layout(gui_state_t * p_state)
     MoveWindow(p_state->h_set_button, cursor_x, panel_top, GUI_BUTTON_WIDTH, GUI_CONTROL_HEIGHT, TRUE);
     cursor_x += GUI_BUTTON_WIDTH + GUI_MARGIN;
     MoveWindow(p_state->h_remove_button, cursor_x, panel_top, GUI_BUTTON_WIDTH, GUI_CONTROL_HEIGHT, TRUE);
+    cursor_x += GUI_BUTTON_WIDTH + GUI_MARGIN;
+    MoveWindow(p_state->h_theme_button, cursor_x, panel_top, GUI_BUTTON_WIDTH, GUI_CONTROL_HEIGHT, TRUE);
     MoveWindow(p_state->h_status, GUI_MARGIN, status_top, client.right - (2 * GUI_MARGIN), GUI_STATUS_HEIGHT, TRUE);
 }
 
@@ -588,6 +676,11 @@ static void gui_on_command(gui_state_t * p_state, uint32_t command_id)
         case IDC_REMOVE_BUTTON:
             gui_apply_edit(p_state, true);
             break;
+        case IDC_THEME_BUTTON:
+            p_state->dark_mode = (false == p_state->dark_mode);
+            gui_save_theme_preference(p_state->dark_mode);
+            gui_apply_theme(p_state);
+            break;
         default:
             break;
     }
@@ -600,11 +693,10 @@ static void gui_draw_button(gui_state_t * p_state, const DRAWITEMSTRUCT * p_draw
     wchar_t * p_text = NULL;
     RECT text_rect = { 0 };
 
-    (void)p_state;
-    fill_color = (IDC_SET_BUTTON == p_draw->CtlID) ? GUI_COLOR_ACCENT : GUI_COLOR_SECONDARY;
+    fill_color = (IDC_SET_BUTTON == p_draw->CtlID) ? p_state->p_palette->accent_color : p_state->p_palette->secondary_color;
     if (0u != (p_draw->itemState & ODS_SELECTED))
     {
-        fill_color = GUI_COLOR_ACCENT_DOWN;
+        fill_color = p_state->p_palette->accent_down_color;
     }
     FillRect(p_draw->hDC, &p_draw->rcItem, p_state->h_window_brush);
     h_fill = CreateSolidBrush(fill_color);
@@ -620,7 +712,7 @@ static void gui_draw_button(gui_state_t * p_state, const DRAWITEMSTRUCT * p_draw
     {
         GetWindowTextW(p_draw->hwndItem, p_text, GUI_BUTTON_TEXT_MAX);
         SetBkMode(p_draw->hDC, TRANSPARENT);
-        SetTextColor(p_draw->hDC, GUI_COLOR_TEXT);
+        SetTextColor(p_draw->hDC, RGB(255, 255, 255));
         text_rect = p_draw->rcItem;
         DrawTextW(p_draw->hDC, p_text, -1, &text_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
@@ -637,7 +729,7 @@ static void gui_draw_combo_item(gui_state_t * p_state, const DRAWITEMSTRUCT * p_
     bool selected = false;
 
     selected = (0u != (p_draw->itemState & ODS_SELECTED));
-    h_fill = CreateSolidBrush(selected ? GUI_COLOR_ACCENT : GUI_COLOR_FIELD);
+    h_fill = CreateSolidBrush(selected ? p_state->p_palette->accent_color : p_state->p_palette->field_color);
     if (NULL == h_fill)
     {
         return;
@@ -659,7 +751,7 @@ static void gui_draw_combo_item(gui_state_t * p_state, const DRAWITEMSTRUCT * p_
     }
     SendMessageW(p_state->h_key_combo, CB_GETLBTEXT, p_draw->itemID, (LPARAM)p_text);
     SetBkMode(p_draw->hDC, TRANSPARENT);
-    SetTextColor(p_draw->hDC, GUI_COLOR_TEXT);
+    SetTextColor(p_draw->hDC, selected ? RGB(255, 255, 255) : p_state->p_palette->text_color);
     text_rect = p_draw->rcItem;
     text_rect.left += GUI_MARGIN / 2;
     DrawTextW(p_draw->hDC, p_text, -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -687,14 +779,14 @@ static LRESULT gui_on_control_color(gui_state_t * p_state, UINT message, HDC h_d
 
     if ((WM_CTLCOLOREDIT == message) || (WM_CTLCOLORLISTBOX == message))
     {
-        SetTextColor(h_device, GUI_COLOR_TEXT);
-        SetBkColor(h_device, GUI_COLOR_FIELD);
+        SetTextColor(h_device, p_state->p_palette->text_color);
+        SetBkColor(h_device, p_state->p_palette->field_color);
         result = (LRESULT)(uintptr_t)p_state->h_field_brush;
     }
     else
     {
-        SetTextColor(h_device, (WM_CTLCOLORSTATIC == message) ? GUI_COLOR_MUTED : GUI_COLOR_TEXT);
-        SetBkColor(h_device, GUI_COLOR_WINDOW);
+        SetTextColor(h_device, (WM_CTLCOLORSTATIC == message) ? p_state->p_palette->muted_color : p_state->p_palette->text_color);
+        SetBkColor(h_device, p_state->p_palette->window_color);
         result = (LRESULT)(uintptr_t)p_state->h_window_brush;
     }
 
@@ -707,7 +799,6 @@ static LRESULT CALLBACK gui_window_proc(HWND h_window, UINT message, WPARAM w_pa
     LRESULT result = 0;
     gui_state_t * p_state = NULL;
     CREATESTRUCTW * p_create = NULL;
-    BOOL dark_mode = FALSE;
 
     if (WM_NCCREATE == message)
     {
@@ -726,13 +817,12 @@ static LRESULT CALLBACK gui_window_proc(HWND h_window, UINT message, WPARAM w_pa
     {
         case WM_CREATE:
             p_state->h_main = h_window;
-            dark_mode = TRUE;
-            DwmSetWindowAttribute(h_window, GUI_DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_mode, sizeof(dark_mode));
             if (false == gui_create_children(p_state))
             {
                 result = -1;
                 goto cleanup;
             }
+            gui_apply_theme(p_state);
             DragAcceptFiles(h_window, TRUE);
             break;
         case WM_SIZE:
@@ -783,8 +873,10 @@ static HWND gui_create_main_window(gui_state_t * p_state)
     HWND h_window = NULL;
     WNDCLASSEXW window_class = { 0 };
 
-    p_state->h_window_brush = CreateSolidBrush(GUI_COLOR_WINDOW);
-    p_state->h_field_brush = CreateSolidBrush(GUI_COLOR_FIELD);
+    p_state->dark_mode = gui_load_theme_preference();
+    p_state->p_palette = (true == p_state->dark_mode) ? &g_dark_palette : &g_light_palette;
+    p_state->h_window_brush = CreateSolidBrush(p_state->p_palette->window_color);
+    p_state->h_field_brush = CreateSolidBrush(p_state->p_palette->field_color);
     if ((NULL == p_state->h_window_brush) || (NULL == p_state->h_field_brush))
     {
         goto cleanup;

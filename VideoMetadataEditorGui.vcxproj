@@ -72,7 +72,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
       <EntryPointSymbol>entry_gui</EntryPointSymbol>
-      <AdditionalDependencies>kernel32.lib;shell32.lib;user32.lib;gdi32.lib;comctl32.lib;comdlg32.lib;dwmapi.lib;uxtheme.lib</AdditionalDependencies>
+      <AdditionalDependencies>kernel32.lib;shell32.lib;user32.lib;gdi32.lib;comctl32.lib;comdlg32.lib;dwmapi.lib;uxtheme.lib;advapi32.lib</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>res\app.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -102,7 +102,7 @@
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
       <EntryPointSymbol>entry_gui</EntryPointSymbol>
-      <AdditionalDependencies>kernel32.lib;shell32.lib;user32.lib;gdi32.lib;comctl32.lib;comdlg32.lib;dwmapi.lib;uxtheme.lib</AdditionalDependencies>
+      <AdditionalDependencies>kernel32.lib;shell32.lib;user32.lib;gdi32.lib;comctl32.lib;comdlg32.lib;dwmapi.lib;uxtheme.lib;advapi32.lib</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>res\app.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
