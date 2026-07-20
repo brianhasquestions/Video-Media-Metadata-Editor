@@ -10,7 +10,7 @@
 #include <uxtheme.h>
 
 #define GUI_CLASS_NAME L"VMetaMainWindow"
-#define GUI_WINDOW_TITLE L"Video Metadata Editor"
+#define GUI_WINDOW_TITLE L"Media Metadata Editor"
 #define GUI_DEFAULT_WIDTH (940)
 #define GUI_DEFAULT_HEIGHT (680)
 #define GUI_MARGIN (8)
@@ -478,6 +478,7 @@ static bool gui_load_file(gui_state_t * p_state, const wchar_t * p_path)
     sb_text(&builder, L"  -  ");
     sb_u64(&builder, input_file.size);
     sb_text(&builder, L" bytes");
+    sb_bytes_paren(&builder, input_file.size, PLATFORM_BYTES_PER_KIB);
     p_root = doc_node_create(L"");
     if (NULL == p_root)
     {

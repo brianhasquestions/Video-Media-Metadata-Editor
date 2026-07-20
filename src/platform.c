@@ -1244,6 +1244,54 @@ cleanup:
     return ok;
 }
 
+bool sb_bytes_paren(str_builder_t * p_builder, uint64_t byte_count, uint64_t min_bytes)
+{
+    bool ok = false;
+    uint64_t divisor = 0u;
+    uint64_t hundredths = 0u;
+    const wchar_t * p_unit = NULL;
+
+    if (NULL == p_builder)
+    {
+        goto cleanup;
+    }
+    if (byte_count < min_bytes)
+    {
+        ok = true;
+        goto cleanup;
+    }
+    if (PLATFORM_BYTES_PER_GIB <= byte_count)
+    {
+        divisor = PLATFORM_BYTES_PER_GIB;
+        p_unit = L" GB)";
+    }
+    else if (PLATFORM_BYTES_PER_MIB <= byte_count)
+    {
+        divisor = PLATFORM_BYTES_PER_MIB;
+        p_unit = L" MB)";
+    }
+    else if (PLATFORM_BYTES_PER_KIB <= byte_count)
+    {
+        divisor = PLATFORM_BYTES_PER_KIB;
+        p_unit = L" KB)";
+    }
+    else
+    {
+        ok = true;
+        goto cleanup;
+    }
+    hundredths = (byte_count * 100ull) / divisor;
+    ok = sb_text(p_builder, L" (");
+    ok = ok && sb_u64(p_builder, hundredths / 100ull);
+    ok = ok && sb_text(p_builder, L".");
+    ok = ok && sb_u64_pad(p_builder, hundredths % 100ull, 2u);
+    ok = ok && sb_text(p_builder, p_unit);
+
+cleanup:
+
+    return ok;
+}
+
 wchar_t * sb_take(str_builder_t * p_builder)
 {
     wchar_t * p_result = NULL;

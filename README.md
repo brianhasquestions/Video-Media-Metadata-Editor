@@ -1,6 +1,6 @@
-# Video Metadata Editor (vmeta)
+# Media Metadata Editor (vmeta)
 
-A Windows video metadata viewer and editor written in C directly against the Win32 API - **no C
+A Windows media metadata viewer and editor written in C directly against the Win32 API - **no C
 runtime at all**. It parses container structures itself (no ffmpeg, no third-party libraries) and
 builds as two small executables from one shared core:
 
@@ -15,7 +15,7 @@ it writes), and the parser has been exercised against a 600+ file real-world lib
 
 | Format | View | Edit |
 |---|---|---|
-| **MP4 / MOV / 3GP** (ISO Base Media) | Full box tree: `ftyp`, `mvhd`, `tkhd`, `mdhd`, `hdlr` (with track-type labels), `stsd` codec info, iTunes-style `ilst` tags (incl. composer, album artist, track/disc numbers, cover art), 3GP `udta` text boxes (UTF-8/UTF-16), `free`/`skip` content preview | Set/remove all nine keys as `ilst` tags; chunk-offset tables (`stco`/`co64`) are patched so files stay playable |
+| **MP4 / MOV / 3GP / M4A** (ISO Base Media) | Full box tree: `ftyp`, `mvhd`, `tkhd`, `mdhd`, `hdlr` (with track-type labels), `stsd` codec info, iTunes-style `ilst` tags (incl. composer, album artist, track/disc numbers, cover art), 3GP `udta` text boxes (UTF-8/UTF-16), `free`/`skip` content preview | Set/remove all nine keys as `ilst` tags; chunk-offset tables (`stco`/`co64`) are patched so files stay playable |
 | **AVI** (RIFF) | Full chunk tree: `avih`, `strh`, `strf` (video + audio), `idx1`, OpenDML `dmlh`, INFO tags | Set/remove all nine keys in the `INFO` list (old list is JUNK-ed in place, new list appended - no offsets move) |
 | **MKV / WebM** (EBML) | Full element tree with ~70 decoded element types (segment info, tracks with type labels, chapters, tags, attachments); cluster data is skipped via the SeekHead index, so even huge files list in under a second | Set/remove the segment **title**. Fits in place when possible; otherwise SegmentInfo is relocated to the end of the file and the SeekHead index is rebuilt to point at it (the same approach mkvpropedit uses) |
 

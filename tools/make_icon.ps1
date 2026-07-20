@@ -32,7 +32,7 @@ public static class IconMaker
                 path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
                 path.CloseFigure();
                 using (LinearGradientBrush bg = new LinearGradientBrush(rect,
-                    Color.FromArgb(255, 43, 74, 130), Color.FromArgb(255, 22, 38, 70),
+                    Color.FromArgb(255, 38, 49, 79), Color.FromArgb(255, 15, 20, 30),
                     LinearGradientMode.Vertical))
                 {
                     g.FillPath(bg, path);
@@ -41,7 +41,7 @@ public static class IconMaker
 
             if (size >= 24)
             {
-                using (SolidBrush hole = new SolidBrush(Color.FromArgb(255, 226, 232, 240)))
+                using (SolidBrush hole = new SolidBrush(Color.FromArgb(255, 148, 163, 184)))
                 {
                     int holeW = Math.Max(2, (int)(size * 0.10));
                     int holeH = Math.Max(2, (int)(size * 0.08));
@@ -64,9 +64,9 @@ public static class IconMaker
                 new PointF(cx - tri * 0.7f, cy + tri),
                 new PointF(cx + tri * 1.1f, cy)
             };
-            using (SolidBrush white = new SolidBrush(Color.White))
+            using (SolidBrush play = new SolidBrush(Color.FromArgb(255, 91, 140, 255)))
             {
-                g.FillPolygon(white, pts);
+                g.FillPolygon(play, pts);
             }
         }
 

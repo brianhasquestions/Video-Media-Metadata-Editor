@@ -949,6 +949,7 @@ static doc_node_t * mp4_box_node(const box_info_t * p_box, uint32_t parent_type,
     }
     sb_text(&builder, L"  size=");
     sb_u64(&builder, p_box->end - p_box->offset);
+    sb_bytes_paren(&builder, p_box->end - p_box->offset, PLATFORM_BYTES_PER_MIB);
     sb_text(&builder, L"  offset=");
     sb_u64(&builder, p_box->offset);
 

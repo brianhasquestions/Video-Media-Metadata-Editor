@@ -10,6 +10,9 @@
 
 #define PLATFORM_STRING_LENGTH_MAX (65535u)
 #define PLATFORM_ALLOC_LIMIT (0x40000000ull)
+#define PLATFORM_BYTES_PER_KIB (1024ull)
+#define PLATFORM_BYTES_PER_MIB (1048576ull)
+#define PLATFORM_BYTES_PER_GIB (1073741824ull)
 #define PLATFORM_DECIMAL_DIGITS_MAX (24u)
 #define PLATFORM_HEX_DIGITS_MAX (16u)
 #define PLATFORM_FOURCC_CHAR_COUNT (4u)
@@ -148,6 +151,15 @@ Inputs: p_builder - target builder; filetime_ticks - 100-nanosecond intervals si
 Outputs: Returns true on success.
 */
 bool sb_filetime(str_builder_t * p_builder, uint64_t filetime_ticks);
+
+/*
+Summary: Appends a human-readable byte size in parentheses, e.g. " (1.65 GB)", choosing GB, MB,
+         or KB as appropriate. Appends nothing when byte_count is below min_bytes.
+Inputs: p_builder - target builder; byte_count - size in bytes; min_bytes - smallest size that
+        produces output (pass PLATFORM_BYTES_PER_KIB to annotate everything above 1 KB).
+Outputs: Returns true on success (including the append-nothing case).
+*/
+bool sb_bytes_paren(str_builder_t * p_builder, uint64_t byte_count, uint64_t min_bytes);
 
 /*
 Summary: Detaches the built string from the builder, leaving the builder empty for reuse.

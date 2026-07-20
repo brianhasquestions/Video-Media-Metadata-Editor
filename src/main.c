@@ -10,7 +10,7 @@
 
 static void print_usage(void)
 {
-    con_write_line(L"vmeta - view and edit video file metadata (MP4/MOV, AVI, MKV/WebM)");
+    con_write_line(L"vmeta - Media Metadata Editor: view and edit media file metadata (MP4/MOV, AVI, MKV/WebM)");
     con_write_line(NULL);
     con_write_line(L"Usage:");
     con_write_line(L"  vmeta <file>                      view the full header/metadata tree");
@@ -182,11 +182,16 @@ cleanup:
 
 static void print_file_banner(const app_args_t * p_args, file_t * p_file, media_format_t format)
 {
+    str_builder_t builder = { 0 };
+
     con_write(L"File: ");
     con_write_line(p_args->p_path);
-    con_write(L"Size: ");
-    con_write_u64(p_file->size);
-    con_write_line(L" bytes");
+    sb_text(&builder, L"Size: ");
+    sb_u64(&builder, p_file->size);
+    sb_text(&builder, L" bytes");
+    sb_bytes_paren(&builder, p_file->size, PLATFORM_BYTES_PER_KIB);
+    con_write_line(builder.p_data);
+    sb_free(&builder);
     con_write(L"Format: ");
     con_write_line(format_display_name(format));
     con_write_line(NULL);

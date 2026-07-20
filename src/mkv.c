@@ -620,6 +620,7 @@ static doc_node_t * mkv_element_node(mkv_ctx_t * p_ctx, const mkv_element_t * p_
     }
     sb_text(&builder, L"]  size=");
     sb_u64(&builder, p_element->end - p_element->offset);
+    sb_bytes_paren(&builder, p_element->end - p_element->offset, PLATFORM_BYTES_PER_MIB);
     sb_text(&builder, L"  offset=");
     sb_u64(&builder, p_element->offset);
     if (true == p_element->size_unknown)
@@ -767,7 +768,9 @@ bool mkv_build_tree(file_t * p_file, doc_node_t * p_parent)
     {
         sb_text(&builder, L"Cluster data: ");
         sb_u64(&builder, ctx.cluster_bytes);
-        sb_text(&builder, L" bytes of stream data (clusters not individually enumerated - skipped ahead via the SeekHead index)");
+        sb_text(&builder, L" bytes");
+        sb_bytes_paren(&builder, ctx.cluster_bytes, PLATFORM_BYTES_PER_KIB);
+        sb_text(&builder, L" of stream data (clusters not individually enumerated - skipped ahead via the SeekHead index)");
         doc_node_adopt(p_parent, sb_take(&builder));
     }
     else if (0u != ctx.cluster_count)
@@ -776,7 +779,9 @@ bool mkv_build_tree(file_t * p_file, doc_node_t * p_parent)
         sb_u64(&builder, ctx.cluster_count);
         sb_text(&builder, L" totaling ");
         sb_u64(&builder, ctx.cluster_bytes);
-        sb_text(&builder, L" bytes (stream data)");
+        sb_text(&builder, L" bytes");
+        sb_bytes_paren(&builder, ctx.cluster_bytes, PLATFORM_BYTES_PER_KIB);
+        sb_text(&builder, L" (stream data)");
         doc_node_adopt(p_parent, sb_take(&builder));
     }
 

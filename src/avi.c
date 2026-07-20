@@ -448,6 +448,7 @@ static doc_node_t * avi_chunk_node(const avi_chunk_t * p_chunk, doc_node_t * p_p
     }
     sb_text(&builder, L"]  size=");
     sb_u64(&builder, p_chunk->end - p_chunk->offset);
+    sb_bytes_paren(&builder, p_chunk->end - p_chunk->offset, PLATFORM_BYTES_PER_MIB);
     sb_text(&builder, L"  offset=");
     sb_u64(&builder, p_chunk->offset);
 
