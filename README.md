@@ -4,8 +4,8 @@ A Windows media metadata viewer and editor written in C directly against the Win
 runtime at all**. It parses container structures itself (no ffmpeg, no third-party libraries) and
 builds as two small executables from one shared core:
 
-- **`vmeta.exe`** - command-line viewer/editor (~48 KB, depends only on KERNEL32 and SHELL32)
-- **`vmetagui.exe`** - GUI with a header tree view and an edit panel (~52 KB, adds USER32/GDI32/COMCTL32/COMDLG32)
+- **`vmeta.exe`** - command-line viewer/editor (~85 KB, depends only on KERNEL32 and SHELL32)
+- **`vmetagui.exe`** - GUI with a header tree view and an edit panel (~90 KB, adds USER32/GDI32/COMCTL32/COMDLG32/DWMAPI/UXTHEME/ADVAPI32)
 
 Edits made by vmeta have been validated against FFmpeg's demuxers (`ffprobe` reads back every tag
 it writes), and the parser has been exercised against a 600+ file real-world library, including a
