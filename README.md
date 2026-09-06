@@ -70,21 +70,6 @@ ACLs, and the creation time are preserved. Fragmented MP4 (`moof`/`mvex`) and mu
 AVI files are refused for editing rather than risk corruption. A Matroska file without a SeekHead
 can only take edits that fit in place.
 
-## GUI usage
-
-Run `vmetagui.exe`, open a file (**Open...**, Ctrl+O, drag-and-drop, or a command-line argument).
-The tree opens with a **Metadata values** branch showing every editable key's current value,
-followed by the complete header tree. The key list only offers keys the loaded container supports.
-Selecting a key fills the Value box; **Set** (or Enter in the Value box) writes it, **Remove**
-deletes it. For `cover`, Set opens an image picker when the Value box does not already hold an
-image path. The tree reloads after every edit and the status bar reports what happened (in place
-or rewritten). Right-click the tree to copy a line or a whole subtree, expand or collapse
-everything, or reload. F5 reloads, Ctrl+T switches the light/dark theme (remembered per user),
-Tab moves between controls, F1 lists the shortcuts.
-
-The interface is per-monitor DPI aware: controls, fonts, and the window scale with the display
-and re-scale when moved between monitors.
-
 ## Building
 
 Requires Visual Studio with the C++ x64 toolset.
@@ -99,16 +84,6 @@ Both paths compile at `/W4` (warning-free), optimize for size (`/O1`), and build
 `/Zl /GS-`, `link /NODEFAULTLIB`, custom entry points (`entry_main` / `entry_gui`), a private
 `memset`/`memcpy` built on `__stosb`/`__movsb`, and `_fltused` defined by hand.
 
-## Coding standard
-
-The sources follow a Barr-C style: Yoda comparisons, Allman braces, every variable declared and
-initialized at the top of its function, `goto cleanup` error handling with a single return, a
-blank line before each return, named constants for every number, at most three parameters per
-function (context structs otherwise; Win32 callback signatures are the one exception), heap
-buffers only, no CRT, and comments only in headers as a `Summary:/Inputs:/Outputs:` block per
-function. `scripts\check_style.ps1` enforces these rules mechanically and runs as the first test
-case of `tests\run_tests.ps1` and in CI.
-
 ## Testing
 
 ```
@@ -121,16 +96,3 @@ and without a SeekHead and Tags, FLAC files with and without padding or an ID3 p
 the functional suite, ffprobe/ffmpeg cross-checks when FFmpeg is on the PATH, a GUI smoke test,
 and a byte-mutation fuzz loop that asserts the viewer and editors never crash or hang. The GitHub
 Actions workflow runs the same script on every push.
-
-## Source layout
-
-| File | Role |
-|---|---|
-| `platform.c/.h` | Win32-only runtime: heap, strings, UTF-8, byte buffers, file I/O, atomic replace, wildcard expansion, console output |
-| `image.c/.h` | JPEG/PNG probing (kind, MIME type, dimensions) shared by the MP4 and FLAC cover-art writers |
-| `meta_keys.c/.h` | Key table with per-container capability mask and native field names; pair/image validation |
-| `format.c/.h` | Signature detection and the per-format operation table (tree, read tags, edit) |
-| `doc.c/.h` | Document tree shared by the console printer and the GUI tree view |
-| `riff.c/.h` | Shared RIFF chunk walker and INFO list reader/writer used by `avi.c` and `wave.c` |
-| `mp4.c`, `avi.c`, `wave.c`, `mkv.c`, `flac.c` | Container parsers and editors |
-| `main.c`, `gui_main.c` | Console and GUI front-ends |
