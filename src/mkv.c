@@ -6,16 +6,20 @@
 #define MKV_VALUE_READ_MAX (512u)
 #define MKV_TAG_READ_MAX (4096u)
 #define MKV_BINARY_PREVIEW_MAX (16u)
-#define MKV_TITLE_ID_BYTES (2u)
 #define MKV_VOID_MIN_BYTES (2u)
 #define MKV_VINT_DATA_BITS (7u)
 #define MKV_MARKER_TOP_BIT (0x80u)
 #define MKV_DOUBLE_PRINT_LIMIT (9000000000000000.0)
 #define MKV_NS_PER_MS (1000000u)
 #define MKV_DEFAULT_TIMESTAMP_SCALE (1000000u)
-#define MKV_HEX_NIBBLE_MASK (0xFu)
+#define MKV_FLOAT32_BYTES (4u)
+#define MKV_FLOAT64_BYTES (8u)
+#define MKV_DATE_BYTES (8u)
+#define MKV_UINT_MAX_BYTES (8u)
+#define MKV_DOUBLE_SCALE (1000u)
+#define MKV_DOUBLE_DECIMALS (3u)
+#define MKV_VINT_RESERVED (2ull)
 
-#define MKV_ID_EBML (0x1A45DFA3u)
 #define MKV_ID_SEGMENT (0x18538067u)
 #define MKV_ID_INFO (0x1549A966u)
 #define MKV_ID_CLUSTER (0x1F43B675u)
@@ -33,11 +37,9 @@
 #define MKV_INFO_LOAD_MAX (1048576u)
 #define MKV_BITS_PER_BYTE (8u)
 #define MKV_SEEKHEAD_LOAD_MAX (65536u)
-#define MKV_SHORT_ID_BYTES (2u)
 #define MKV_POSITION_FIELD_BYTES (8u)
 #define MKV_ID_TIMESTAMP_SCALE (0x2AD7B1u)
 #define MKV_ID_DURATION (0x4489u)
-#define MKV_ID_DEFAULT_DURATION (0x23E383u)
 #define MKV_ID_TRACK_TYPE (0x83u)
 #define MKV_TRACK_TYPE_VIDEO (1u)
 #define MKV_TRACK_TYPE_AUDIO (2u)
@@ -47,6 +49,21 @@
 #define MKV_TRACK_TYPE_BUTTONS (18u)
 #define MKV_TRACK_TYPE_CONTROL (32u)
 #define MKV_TRACK_TYPE_METADATA (33u)
+#define MKV_ID_TAGS (0x1254C367u)
+#define MKV_ID_TAG (0x7373u)
+#define MKV_ID_TARGETS (0x63C0u)
+#define MKV_ID_TARGET_TYPE_VALUE (0x68CAu)
+#define MKV_ID_TAG_TRACK_UID (0x63C5u)
+#define MKV_ID_TAG_EDITION_UID (0x63C9u)
+#define MKV_ID_TAG_CHAPTER_UID (0x63C4u)
+#define MKV_ID_TAG_ATTACHMENT_UID (0x63C6u)
+#define MKV_ID_SIMPLE_TAG (0x67C8u)
+#define MKV_ID_TAG_NAME (0x45A3u)
+#define MKV_ID_TAG_LANGUAGE (0x447Au)
+#define MKV_ID_TAG_STRING (0x4487u)
+#define MKV_TARGET_TYPE_GLOBAL (50u)
+#define MKV_TAGS_LOAD_MAX (4194304u)
+#define MKV_TOP_SCAN_ELEMENT_MAX (1000000u)
 
 typedef enum
 {
@@ -117,9 +134,19 @@ typedef struct
     mkv_element_t segment;
     mkv_element_t info;
     mkv_element_t seekhead;
+    mkv_element_t tags;
+    uint64_t first_cluster_offset;
     bool info_found;
     bool seekhead_found;
+    bool tags_found;
+    bool cluster_seen;
 } mkv_top_t;
+
+typedef struct
+{
+    uint32_t target_id;
+    uint64_t new_position;
+} mkv_reloc_t;
 
 typedef struct
 {
@@ -142,6 +169,9 @@ static bool mkv_read_element(file_t * p_file, const mkv_range_t * p_range, mkv_e
 static bool mkv_find_child(file_t * p_file, const mkv_range_t * p_range, mkv_find_t * p_find);
 static bool mkv_scan_top(file_t * p_file, mkv_top_t * p_top);
 static bool mkv_collect_seek_list(file_t * p_file, const mkv_top_t * p_top, mkv_seek_list_t * p_list);
+static uint32_t mkv_id_length(uint32_t id);
+static bool mkv_append_id(byte_buffer_t * p_out, uint32_t id);
+static bool mkv_append_size(byte_buffer_t * p_out, uint64_t value, uint32_t length);
 
 static const ebml_info_t g_ebml_table[] =
 {
@@ -274,7 +304,7 @@ static void mkv_parse_id(const uint8_t * p_data, uint64_t available, vint_t * p_
     }
     for (index = 0u; index < p_out->length; index++)
     {
-        p_out->value = (p_out->value << 8) | p_data[index];
+        p_out->value = (p_out->value << MKV_BITS_PER_BYTE) | p_data[index];
     }
     p_out->valid = true;
 }
@@ -300,10 +330,10 @@ static void mkv_parse_size(const uint8_t * p_data, uint64_t available, vint_t * 
     {
         return;
     }
-    p_out->value = (uint64_t)(p_data[0] & (uint8_t)(0xFFu >> p_out->length));
+    p_out->value = (uint64_t)(p_data[0] & (uint8_t)(BYTE_MASK >> p_out->length));
     for (index = 1u; index < p_out->length; index++)
     {
-        p_out->value = (p_out->value << 8) | p_data[index];
+        p_out->value = (p_out->value << MKV_BITS_PER_BYTE) | p_data[index];
     }
     all_ones = (1ull << (MKV_VINT_DATA_BITS * p_out->length)) - 1ull;
     if (all_ones == p_out->value)
@@ -332,7 +362,7 @@ static bool mkv_read_element(file_t * p_file, const mkv_range_t * p_range, mkv_e
     {
         goto cleanup;
     }
-    header.size = (available < MKV_HEADER_READ_MAX) ? available : MKV_HEADER_READ_MAX;
+    header.size = (MKV_HEADER_READ_MAX > available) ? available : MKV_HEADER_READ_MAX;
     if (false == file_read_at(p_file, p_range->start, &header))
     {
         goto cleanup;
@@ -409,9 +439,9 @@ static uint64_t mkv_uint_from_span(const byte_span_t * p_span)
     uint64_t value = 0u;
     uint64_t index = 0u;
 
-    for (index = 0u; (index < p_span->size) && (index < 8u); index++)
+    for (index = 0u; (index < p_span->size) && (index < MKV_UINT_MAX_BYTES); index++)
     {
-        value = (value << 8) | p_span->p_data[index];
+        value = (value << MKV_BITS_PER_BYTE) | p_span->p_data[index];
     }
 
     return value;
@@ -438,52 +468,37 @@ static void mkv_sb_double(str_builder_t * p_builder, double value)
     {
         sb_text(p_builder, L"-");
     }
-    sb_u64(p_builder, scaled / 1000u);
+    sb_u64(p_builder, scaled / MKV_DOUBLE_SCALE);
     sb_text(p_builder, L".");
-    sb_u64_pad(p_builder, scaled % 1000u, 3u);
+    sb_u64_pad(p_builder, scaled % MKV_DOUBLE_SCALE, MKV_DOUBLE_DECIMALS);
 }
 
 static void mkv_sb_hex_preview(str_builder_t * p_builder, const byte_span_t * p_span)
 {
-    static const wchar_t hex_chars[] = L"0123456789ABCDEF";
-    wchar_t * p_pair = NULL;
-    uint64_t count = 0u;
-    uint64_t index = 0u;
+    byte_span_t preview = { 0 };
 
-    count = (p_span->size < MKV_BINARY_PREVIEW_MAX) ? p_span->size : MKV_BINARY_PREVIEW_MAX;
-    if (0u == count)
+    preview.p_data = p_span->p_data;
+    preview.size = (MKV_BINARY_PREVIEW_MAX > p_span->size) ? p_span->size : MKV_BINARY_PREVIEW_MAX;
+    if (0u == preview.size)
     {
         return;
     }
-    p_pair = (wchar_t *)mem_alloc(4u * sizeof(wchar_t));
-    if (NULL == p_pair)
+    sb_hex_bytes(p_builder, &preview, L' ');
+    if (preview.size < p_span->size)
     {
-        return;
+        sb_text(p_builder, L" ...");
     }
-    for (index = 0u; index < count; index++)
-    {
-        p_pair[0] = hex_chars[(p_span->p_data[index] >> 4) & MKV_HEX_NIBBLE_MASK];
-        p_pair[1] = hex_chars[p_span->p_data[index] & MKV_HEX_NIBBLE_MASK];
-        p_pair[2] = L' ';
-        p_pair[3] = L'\0';
-        sb_text(p_builder, p_pair);
-    }
-    if (count < p_span->size)
-    {
-        sb_text(p_builder, L"...");
-    }
-    mem_free(p_pair);
 }
 
 static double mkv_float_from_span(const byte_span_t * p_span)
 {
     double value = 0.0;
 
-    if (4u == p_span->size)
+    if (MKV_FLOAT32_BYTES == p_span->size)
     {
         value = f32_from_bits(be_read_u32(p_span->p_data));
     }
-    else if (8u == p_span->size)
+    else if (MKV_FLOAT64_BYTES == p_span->size)
     {
         value = f64_from_bits(be_read_u64(p_span->p_data));
     }
@@ -584,7 +599,7 @@ static void mkv_sb_value(mkv_ctx_t * p_ctx, const mkv_element_t * p_element, str
             }
             break;
         case EBML_KIND_DATE:
-            sb_filetime(p_builder, (8u == value.size) ? time_2001_ns_to_filetime((int64_t)mkv_uint_from_span(&value)) : 0u);
+            sb_filetime(p_builder, (MKV_DATE_BYTES == value.size) ? time_2001_ns_to_filetime((int64_t)mkv_uint_from_span(&value)) : 0u);
             break;
         case EBML_KIND_STRING:
         case EBML_KIND_UTF8:
@@ -616,7 +631,7 @@ static doc_node_t * mkv_element_node(mkv_ctx_t * p_ctx, const mkv_element_t * p_
     else
     {
         sb_text(&builder, L"Unknown ");
-        sb_hex(&builder, p_element->id, 8u);
+        sb_hex(&builder, p_element->id, PLATFORM_HEX_DIGITS_U32);
     }
     sb_text(&builder, L"]  size=");
     sb_u64(&builder, p_element->end - p_element->offset);
@@ -790,25 +805,6 @@ cleanup:
     return ok;
 }
 
-bool mkv_view(file_t * p_file)
-{
-    bool ok = false;
-    doc_node_t * p_root = NULL;
-
-    p_root = doc_node_create(L"Element tree (EBML/Matroska):");
-    if (NULL == p_root)
-    {
-        goto cleanup;
-    }
-    ok = mkv_build_tree(p_file, p_root);
-    doc_print(p_root);
-
-cleanup:
-    doc_free(p_root);
-
-    return ok;
-}
-
 static bool mkv_find_child(file_t * p_file, const mkv_range_t * p_range, mkv_find_t * p_find)
 {
     bool ok = false;
@@ -845,7 +841,7 @@ static uint32_t mkv_size_length_min(uint64_t value)
 {
     uint32_t length = 1u;
 
-    while ((MKV_SIZE_MAX_BYTES > length) && (value > ((1ull << (MKV_VINT_DATA_BITS * length)) - 2ull)))
+    while ((MKV_SIZE_MAX_BYTES > length) && (value > ((1ull << (MKV_VINT_DATA_BITS * length)) - MKV_VINT_RESERVED)))
     {
         length++;
     }
@@ -859,8 +855,8 @@ static void mkv_encode_size(uint8_t * p_bytes, uint64_t value, uint32_t length)
 
     for (index = 0u; index < length; index++)
     {
-        p_bytes[length - 1u - index] = (uint8_t)(value & 0xFFu);
-        value >>= 8;
+        p_bytes[length - 1u - index] = (uint8_t)(value & BYTE_MASK);
+        value >>= MKV_BITS_PER_BYTE;
     }
     p_bytes[0] |= (uint8_t)(MKV_MARKER_TOP_BIT >> (length - 1u));
 }
@@ -880,7 +876,7 @@ static bool mkv_write_void(file_t * p_file, uint64_t offset, uint64_t total_size
     while (MKV_SIZE_MAX_BYTES >= size_length)
     {
         data_size = total_size - 1u - size_length;
-        if (data_size <= ((1ull << (MKV_VINT_DATA_BITS * size_length)) - 2ull))
+        if (data_size <= ((1ull << (MKV_VINT_DATA_BITS * size_length)) - MKV_VINT_RESERVED))
         {
             break;
         }
@@ -909,18 +905,18 @@ static bool mkv_write_title_into(file_t * p_file, const mkv_slot_t * p_slot, con
     bool ok = false;
     byte_buffer_t bytes = { 0 };
     byte_span_t out_span = { 0 };
-    uint8_t * p_size_field = NULL;
+    uint32_t id_length = 0u;
     uint32_t size_length = 0u;
     uint32_t chosen_length = 0u;
     uint64_t body_size = 0u;
     uint64_t leftover = 0u;
-    static const uint8_t title_id_bytes[MKV_TITLE_ID_BYTES] = { 0x7Bu, 0xA9u };
 
+    id_length = mkv_id_length(MKV_ID_TITLE);
     size_length = mkv_size_length_min(p_utf8->size);
     chosen_length = 0u;
     for (; size_length <= MKV_SIZE_MAX_BYTES; size_length++)
     {
-        body_size = MKV_TITLE_ID_BYTES + size_length + p_utf8->size;
+        body_size = id_length + size_length + p_utf8->size;
         if (body_size == p_slot->available)
         {
             chosen_length = size_length;
@@ -931,7 +927,7 @@ static bool mkv_write_title_into(file_t * p_file, const mkv_slot_t * p_slot, con
     if (0u == chosen_length)
     {
         size_length = mkv_size_length_min(p_utf8->size);
-        body_size = MKV_TITLE_ID_BYTES + size_length + p_utf8->size;
+        body_size = id_length + size_length + p_utf8->size;
         if (p_slot->available >= (body_size + MKV_VOID_MIN_BYTES))
         {
             chosen_length = size_length;
@@ -942,25 +938,11 @@ static bool mkv_write_title_into(file_t * p_file, const mkv_slot_t * p_slot, con
     {
         goto cleanup;
     }
-    p_size_field = (uint8_t *)mem_alloc(MKV_SIZE_MAX_BYTES);
-    if (NULL == p_size_field)
-    {
-        goto cleanup;
-    }
-    mkv_encode_size(p_size_field, p_utf8->size, chosen_length);
     if (false == buf_init(&bytes, 0u))
     {
         goto cleanup;
     }
-    if (false == buf_append(&bytes, title_id_bytes, MKV_TITLE_ID_BYTES))
-    {
-        goto cleanup;
-    }
-    if (false == buf_append(&bytes, p_size_field, chosen_length))
-    {
-        goto cleanup;
-    }
-    if (false == buf_append(&bytes, p_utf8->p_data, p_utf8->size))
+    if ((false == mkv_append_id(&bytes, MKV_ID_TITLE)) || (false == mkv_append_size(&bytes, p_utf8->size, chosen_length)) || (false == buf_append(&bytes, p_utf8->p_data, p_utf8->size)))
     {
         goto cleanup;
     }
@@ -980,7 +962,6 @@ static bool mkv_write_title_into(file_t * p_file, const mkv_slot_t * p_slot, con
     ok = true;
 
 cleanup:
-    mem_free(p_size_field);
     buf_free(&bytes);
 
     return ok;
@@ -1091,17 +1072,19 @@ cleanup:
     return ok;
 }
 
-static void mkv_find_info_via_seeks(file_t * p_file, mkv_top_t * p_top)
+static bool mkv_find_via_seeks(file_t * p_file, const mkv_top_t * p_top, mkv_find_t * p_find)
 {
+    bool ok = false;
     mkv_seek_list_t * p_list = NULL;
     mkv_range_t cursor = { 0 };
     mkv_element_t element = { 0 };
     uint32_t index = 0u;
 
+    p_find->found = false;
     p_list = (mkv_seek_list_t *)mem_alloc(sizeof(mkv_seek_list_t));
     if (NULL == p_list)
     {
-        return;
+        goto cleanup;
     }
     if (false == mkv_collect_seek_list(p_file, p_top, p_list))
     {
@@ -1109,26 +1092,87 @@ static void mkv_find_info_via_seeks(file_t * p_file, mkv_top_t * p_top)
     }
     for (index = 0u; index < p_list->count; index++)
     {
-        if (MKV_ID_INFO != p_list->entries[index].element_id)
+        if (p_find->id != p_list->entries[index].element_id)
         {
             continue;
         }
         cursor.start = p_list->entries[index].target_offset;
         cursor.end = p_top->segment.end;
+        if (cursor.start >= cursor.end)
+        {
+            continue;
+        }
         if (false == mkv_read_element(p_file, &cursor, &element))
         {
             continue;
         }
-        if (MKV_ID_INFO == element.id)
+        if (p_find->id == element.id)
         {
-            p_top->info = element;
-            p_top->info_found = true;
-            goto cleanup;
+            p_find->element = element;
+            p_find->found = true;
+            break;
         }
     }
+    ok = true;
 
 cleanup:
     mem_free(p_list);
+
+    return ok;
+}
+
+static void mkv_scan_note_element(mkv_top_t * p_top, const mkv_element_t * p_element)
+{
+    if ((MKV_ID_SEEKHEAD == p_element->id) && (false == p_top->seekhead_found))
+    {
+        p_top->seekhead = *p_element;
+        p_top->seekhead_found = true;
+    }
+    if ((MKV_ID_INFO == p_element->id) && (false == p_top->info_found))
+    {
+        p_top->info = *p_element;
+        p_top->info_found = true;
+    }
+    if ((MKV_ID_TAGS == p_element->id) && (false == p_top->tags_found))
+    {
+        p_top->tags = *p_element;
+        p_top->tags_found = true;
+    }
+    if ((MKV_ID_CLUSTER == p_element->id) && (false == p_top->cluster_seen))
+    {
+        p_top->first_cluster_offset = p_element->offset;
+        p_top->cluster_seen = true;
+    }
+}
+
+static void mkv_scan_past_clusters(file_t * p_file, mkv_top_t * p_top, uint64_t start)
+{
+    mkv_range_t cursor = { 0 };
+    mkv_element_t element = { 0 };
+    uint64_t offset = 0u;
+    uint64_t element_count = 0u;
+
+    offset = start;
+    while (((offset + MKV_VOID_MIN_BYTES) <= p_top->segment.end) && (MKV_TOP_SCAN_ELEMENT_MAX > element_count))
+    {
+        cursor.start = offset;
+        cursor.end = p_top->segment.end;
+        if (false == mkv_read_element(p_file, &cursor, &element))
+        {
+            break;
+        }
+        if (true == element.size_unknown)
+        {
+            break;
+        }
+        mkv_scan_note_element(p_top, &element);
+        if (true == p_top->tags_found)
+        {
+            break;
+        }
+        offset = element.end;
+        element_count++;
+    }
 }
 
 static bool mkv_scan_top(file_t * p_file, mkv_top_t * p_top)
@@ -1162,21 +1206,8 @@ static bool mkv_scan_top(file_t * p_file, mkv_top_t * p_top)
         {
             break;
         }
-        if ((MKV_ID_SEEKHEAD == element.id) && (false == p_top->seekhead_found))
-        {
-            p_top->seekhead = element;
-            p_top->seekhead_found = true;
-        }
-        if ((MKV_ID_INFO == element.id) && (false == p_top->info_found))
-        {
-            p_top->info = element;
-            p_top->info_found = true;
-        }
+        mkv_scan_note_element(p_top, &element);
         if (MKV_ID_CLUSTER == element.id)
-        {
-            break;
-        }
-        if ((true == p_top->info_found) && (true == p_top->seekhead_found))
         {
             break;
         }
@@ -1184,7 +1215,25 @@ static bool mkv_scan_top(file_t * p_file, mkv_top_t * p_top)
     }
     if ((false == p_top->info_found) && (true == p_top->seekhead_found))
     {
-        mkv_find_info_via_seeks(p_file, p_top);
+        find.id = MKV_ID_INFO;
+        if ((true == mkv_find_via_seeks(p_file, p_top, &find)) && (true == find.found))
+        {
+            p_top->info = find.element;
+            p_top->info_found = true;
+        }
+    }
+    if ((false == p_top->tags_found) && (true == p_top->seekhead_found))
+    {
+        find.id = MKV_ID_TAGS;
+        if ((true == mkv_find_via_seeks(p_file, p_top, &find)) && (true == find.found))
+        {
+            p_top->tags = find.element;
+            p_top->tags_found = true;
+        }
+    }
+    if ((false == p_top->tags_found) && (true == p_top->cluster_seen))
+    {
+        mkv_scan_past_clusters(p_file, p_top, p_top->first_cluster_offset);
     }
     ok = true;
 
@@ -1286,9 +1335,99 @@ static void mkv_encode_uint_padded(uint8_t * p_bytes, uint64_t value, uint32_t l
 
     for (index = 0u; index < length; index++)
     {
-        p_bytes[length - 1u - index] = (uint8_t)(value & 0xFFu);
+        p_bytes[length - 1u - index] = (uint8_t)(value & BYTE_MASK);
         value >>= MKV_BITS_PER_BYTE;
     }
+}
+
+static uint32_t mkv_id_length(uint32_t id)
+{
+    uint32_t id_length = 1u;
+
+    while ((MKV_ID_MAX_BYTES > id_length) && (0u != (id >> (MKV_BITS_PER_BYTE * id_length))))
+    {
+        id_length++;
+    }
+
+    return id_length;
+}
+
+static bool mkv_append_id(byte_buffer_t * p_out, uint32_t id)
+{
+    bool ok = false;
+    uint8_t * p_bytes = NULL;
+    uint32_t id_length = 0u;
+    uint32_t index = 0u;
+
+    p_bytes = (uint8_t *)mem_alloc(MKV_ID_MAX_BYTES);
+    if (NULL == p_bytes)
+    {
+        goto cleanup;
+    }
+    id_length = mkv_id_length(id);
+    for (index = 0u; index < id_length; index++)
+    {
+        p_bytes[index] = (uint8_t)((id >> (MKV_BITS_PER_BYTE * (id_length - 1u - index))) & BYTE_MASK);
+    }
+    ok = buf_append(p_out, p_bytes, id_length);
+
+cleanup:
+    mem_free(p_bytes);
+
+    return ok;
+}
+
+static bool mkv_append_size(byte_buffer_t * p_out, uint64_t value, uint32_t length)
+{
+    bool ok = false;
+    uint8_t * p_bytes = NULL;
+
+    p_bytes = (uint8_t *)mem_alloc(MKV_SIZE_MAX_BYTES);
+    if (NULL == p_bytes)
+    {
+        goto cleanup;
+    }
+    mkv_encode_size(p_bytes, value, length);
+    ok = buf_append(p_out, p_bytes, length);
+
+cleanup:
+    mem_free(p_bytes);
+
+    return ok;
+}
+
+static bool mkv_append_element(byte_buffer_t * p_out, uint32_t id, const byte_span_t * p_payload)
+{
+    bool ok = false;
+
+    ok = mkv_append_id(p_out, id);
+    ok = ok && mkv_append_size(p_out, p_payload->size, mkv_size_length_min(p_payload->size));
+    ok = ok && buf_append(p_out, p_payload->p_data, p_payload->size);
+
+    return ok;
+}
+
+static bool mkv_append_uint_element(byte_buffer_t * p_out, uint32_t id, uint64_t value)
+{
+    bool ok = false;
+    byte_span_t payload = { 0 };
+    uint32_t length = 1u;
+
+    while ((MKV_SIZE_MAX_BYTES > length) && (0u != (value >> (MKV_BITS_PER_BYTE * length))))
+    {
+        length++;
+    }
+    if (false == span_alloc(&payload, length))
+    {
+        goto cleanup;
+    }
+    mkv_encode_uint_padded(payload.p_data, value, length);
+    ok = mkv_append_element(p_out, id, &payload);
+
+cleanup:
+    span_free(&payload);
+
+    return ok;
 }
 
 static bool mkv_build_new_info(const byte_span_t * p_old_payload, const byte_span_t * p_utf8, byte_buffer_t * p_out)
@@ -1299,15 +1438,9 @@ static bool mkv_build_new_info(const byte_span_t * p_old_payload, const byte_spa
     vint_t child_id = { 0 };
     vint_t child_size = { 0 };
     byte_buffer_t payload = { 0 };
-    uint8_t * p_header = NULL;
-    uint32_t size_length = 0u;
+    byte_span_t payload_span = { 0 };
 
     if (false == buf_init(&payload, p_old_payload->size + p_utf8->size + MKV_INFO_ID_BYTES + MKV_SIZE_MAX_BYTES))
-    {
-        goto cleanup;
-    }
-    p_header = (uint8_t *)mem_alloc(MKV_INFO_ID_BYTES + MKV_SIZE_MAX_BYTES);
-    if (NULL == p_header)
     {
         goto cleanup;
     }
@@ -1341,35 +1474,21 @@ static bool mkv_build_new_info(const byte_span_t * p_old_payload, const byte_spa
     {
         goto cleanup;
     }
-    size_length = mkv_size_length_min(p_utf8->size);
-    p_header[0] = (uint8_t)(MKV_ID_TITLE >> MKV_BITS_PER_BYTE);
-    p_header[1] = (uint8_t)(MKV_ID_TITLE & 0xFFu);
-    mkv_encode_size(&p_header[MKV_TITLE_ID_BYTES], p_utf8->size, size_length);
-    if (false == buf_append(&payload, p_header, MKV_TITLE_ID_BYTES + size_length))
+    if (false == mkv_append_element(&payload, MKV_ID_TITLE, p_utf8))
     {
         goto cleanup;
     }
-    if (false == buf_append(&payload, p_utf8->p_data, p_utf8->size))
-    {
-        goto cleanup;
-    }
-    size_length = mkv_size_length_min(payload.size);
-    be_write_u32(p_header, MKV_ID_INFO);
-    mkv_encode_size(&p_header[MKV_INFO_ID_BYTES], payload.size, size_length);
-    if (false == buf_append(p_out, p_header, MKV_INFO_ID_BYTES + size_length))
-    {
-        goto cleanup;
-    }
-    ok = buf_append(p_out, payload.p_data, payload.size);
+    payload_span.p_data = payload.p_data;
+    payload_span.size = payload.size;
+    ok = mkv_append_element(p_out, MKV_ID_INFO, &payload_span);
 
 cleanup:
     buf_free(&payload);
-    mem_free(p_header);
 
     return ok;
 }
 
-static bool mkv_seek_positions_fit(const mkv_seek_list_t * p_list, uint64_t new_position)
+static bool mkv_seek_positions_fit(const mkv_seek_list_t * p_list, const mkv_reloc_t * p_reloc)
 {
     bool fits = false;
     bool entry_seen = false;
@@ -1378,7 +1497,7 @@ static bool mkv_seek_positions_fit(const mkv_seek_list_t * p_list, uint64_t new_
 
     for (index = 0u; index < p_list->count; index++)
     {
-        if (MKV_ID_INFO != p_list->entries[index].element_id)
+        if (p_reloc->target_id != p_list->entries[index].element_id)
         {
             continue;
         }
@@ -1388,7 +1507,7 @@ static bool mkv_seek_positions_fit(const mkv_seek_list_t * p_list, uint64_t new_
         {
             continue;
         }
-        if (new_position >= (1ull << (MKV_BITS_PER_BYTE * field_size)))
+        if (p_reloc->new_position >= (1ull << (MKV_BITS_PER_BYTE * field_size)))
         {
             goto cleanup;
         }
@@ -1400,7 +1519,7 @@ cleanup:
     return fits;
 }
 
-static bool mkv_patch_seek_positions(file_t * p_file, const mkv_seek_list_t * p_list, uint64_t new_position)
+static bool mkv_patch_seek_positions(file_t * p_file, const mkv_seek_list_t * p_list, const mkv_reloc_t * p_reloc)
 {
     bool ok = true;
     uint32_t index = 0u;
@@ -1408,7 +1527,7 @@ static bool mkv_patch_seek_positions(file_t * p_file, const mkv_seek_list_t * p_
 
     for (index = 0u; index < p_list->count; index++)
     {
-        if (MKV_ID_INFO != p_list->entries[index].element_id)
+        if (p_reloc->target_id != p_list->entries[index].element_id)
         {
             continue;
         }
@@ -1417,7 +1536,7 @@ static bool mkv_patch_seek_positions(file_t * p_file, const mkv_seek_list_t * p_
             ok = false;
             goto cleanup;
         }
-        mkv_encode_uint_padded(field.p_data, new_position, (uint32_t)field.size);
+        mkv_encode_uint_padded(field.p_data, p_reloc->new_position, (uint32_t)field.size);
         if (false == file_write_at(p_file, p_list->entries[index].position_field_offset, &field))
         {
             ok = false;
@@ -1445,9 +1564,9 @@ typedef struct
 typedef struct
 {
     const byte_span_t * p_payload;
-    uint64_t new_position;
+    const mkv_reloc_t * p_reloc;
     byte_buffer_t * p_out;
-    bool info_entry_written;
+    bool entry_written;
 } seek_rebuild_t;
 
 static bool mkv_mem_child(const byte_span_t * p_span, uint64_t offset, mem_child_t * p_child)
@@ -1488,9 +1607,9 @@ cleanup:
     return ok;
 }
 
-static bool mkv_seek_child_is_info(const byte_span_t * p_payload, const mem_child_t * p_seek)
+static bool mkv_seek_child_targets(const byte_span_t * p_payload, const mem_child_t * p_seek, uint32_t target_id)
 {
-    bool is_info = false;
+    bool targets = false;
     byte_span_t seek_body = { 0 };
     mem_child_t child = { 0 };
     uint64_t offset = 0u;
@@ -1501,7 +1620,7 @@ static bool mkv_seek_child_is_info(const byte_span_t * p_payload, const mem_chil
     {
         if ((MKV_ID_SEEKID == child.id) && (MKV_INFO_ID_BYTES == child.data_size))
         {
-            is_info = (MKV_ID_INFO == be_read_u32(&seek_body.p_data[child.data_offset]));
+            targets = (target_id == be_read_u32(&seek_body.p_data[child.data_offset]));
             goto cleanup;
         }
         offset += child.total;
@@ -1509,46 +1628,36 @@ static bool mkv_seek_child_is_info(const byte_span_t * p_payload, const mem_chil
 
 cleanup:
 
-    return is_info;
+    return targets;
 }
 
-static bool mkv_emit_info_seek(seek_rebuild_t * p_rebuild)
+static bool mkv_emit_seek(seek_rebuild_t * p_rebuild)
 {
     bool ok = false;
-    uint8_t * p_bytes = NULL;
-    uint64_t body_size = 0u;
-    uint64_t index = 0u;
+    byte_buffer_t body = { 0 };
+    byte_span_t id_bytes = { 0 };
+    byte_span_t position_bytes = { 0 };
+    byte_span_t body_span = { 0 };
 
-    body_size = (MKV_SHORT_ID_BYTES + 1u + MKV_INFO_ID_BYTES) + (MKV_SHORT_ID_BYTES + 1u + MKV_POSITION_FIELD_BYTES);
-    p_bytes = (uint8_t *)mem_alloc(MKV_SHORT_ID_BYTES + 1u + body_size);
-    if (NULL == p_bytes)
+    if ((false == buf_init(&body, 0u)) || (false == span_alloc(&id_bytes, MKV_INFO_ID_BYTES)) || (false == span_alloc(&position_bytes, MKV_POSITION_FIELD_BYTES)))
     {
         goto cleanup;
     }
-    p_bytes[index] = (uint8_t)(MKV_ID_SEEK >> MKV_BITS_PER_BYTE);
-    p_bytes[index + 1u] = (uint8_t)(MKV_ID_SEEK & 0xFFu);
-    index += MKV_SHORT_ID_BYTES;
-    mkv_encode_size(&p_bytes[index], body_size, 1u);
-    index += 1u;
-    p_bytes[index] = (uint8_t)(MKV_ID_SEEKID >> MKV_BITS_PER_BYTE);
-    p_bytes[index + 1u] = (uint8_t)(MKV_ID_SEEKID & 0xFFu);
-    index += MKV_SHORT_ID_BYTES;
-    mkv_encode_size(&p_bytes[index], MKV_INFO_ID_BYTES, 1u);
-    index += 1u;
-    be_write_u32(&p_bytes[index], MKV_ID_INFO);
-    index += MKV_INFO_ID_BYTES;
-    p_bytes[index] = (uint8_t)(MKV_ID_SEEKPOSITION >> MKV_BITS_PER_BYTE);
-    p_bytes[index + 1u] = (uint8_t)(MKV_ID_SEEKPOSITION & 0xFFu);
-    index += MKV_SHORT_ID_BYTES;
-    mkv_encode_size(&p_bytes[index], MKV_POSITION_FIELD_BYTES, 1u);
-    index += 1u;
-    mkv_encode_uint_padded(&p_bytes[index], p_rebuild->new_position, MKV_POSITION_FIELD_BYTES);
-    index += MKV_POSITION_FIELD_BYTES;
-    ok = buf_append(p_rebuild->p_out, p_bytes, index);
-    p_rebuild->info_entry_written = true;
+    be_write_u32(id_bytes.p_data, p_rebuild->p_reloc->target_id);
+    mkv_encode_uint_padded(position_bytes.p_data, p_rebuild->p_reloc->new_position, MKV_POSITION_FIELD_BYTES);
+    if ((false == mkv_append_element(&body, MKV_ID_SEEKID, &id_bytes)) || (false == mkv_append_element(&body, MKV_ID_SEEKPOSITION, &position_bytes)))
+    {
+        goto cleanup;
+    }
+    body_span.p_data = body.p_data;
+    body_span.size = body.size;
+    ok = mkv_append_element(p_rebuild->p_out, MKV_ID_SEEK, &body_span);
+    p_rebuild->entry_written = ok;
 
 cleanup:
-    mem_free(p_bytes);
+    buf_free(&body);
+    span_free(&id_bytes);
+    span_free(&position_bytes);
 
     return ok;
 }
@@ -1567,9 +1676,9 @@ static bool mkv_build_seek_payload(seek_rebuild_t * p_rebuild)
             goto cleanup;
         }
         copy_child = ((MKV_ID_VOID != child.id) && (MKV_ID_CRC32 != child.id));
-        if ((true == copy_child) && (MKV_ID_SEEK == child.id) && (true == mkv_seek_child_is_info(p_rebuild->p_payload, &child)))
+        if ((true == copy_child) && (MKV_ID_SEEK == child.id) && (true == mkv_seek_child_targets(p_rebuild->p_payload, &child, p_rebuild->p_reloc->target_id)))
         {
-            if (false == mkv_emit_info_seek(p_rebuild))
+            if (false == mkv_emit_seek(p_rebuild))
             {
                 goto cleanup;
             }
@@ -1584,9 +1693,9 @@ static bool mkv_build_seek_payload(seek_rebuild_t * p_rebuild)
         }
         offset += child.total;
     }
-    if (false == p_rebuild->info_entry_written)
+    if (false == p_rebuild->entry_written)
     {
-        if (false == mkv_emit_info_seek(p_rebuild))
+        if (false == mkv_emit_seek(p_rebuild))
         {
             goto cleanup;
         }
@@ -1598,22 +1707,64 @@ cleanup:
     return ok;
 }
 
-static bool mkv_rebuild_seekhead(file_t * p_file, const mkv_top_t * p_top, uint64_t new_position)
+static bool mkv_fit_in_span(uint64_t available, uint64_t body_size, uint64_t * p_leftover)
+{
+    bool fits = false;
+
+    *p_leftover = 0u;
+    if (body_size == available)
+    {
+        fits = true;
+        goto cleanup;
+    }
+    if (available >= (body_size + MKV_VOID_MIN_BYTES))
+    {
+        *p_leftover = available - body_size;
+        fits = true;
+    }
+
+cleanup:
+
+    return fits;
+}
+
+static uint64_t mkv_span_with_trailing_void(file_t * p_file, const mkv_top_t * p_top, const mkv_element_t * p_element)
+{
+    uint64_t available = 0u;
+    mkv_range_t cursor = { 0 };
+    mkv_element_t trailing = { 0 };
+
+    available = p_element->end - p_element->offset;
+    cursor.start = p_element->end;
+    cursor.end = p_top->segment.end;
+    while ((cursor.start + MKV_VOID_MIN_BYTES) <= cursor.end)
+    {
+        if (false == mkv_read_element(p_file, &cursor, &trailing))
+        {
+            break;
+        }
+        if (MKV_ID_VOID != trailing.id)
+        {
+            break;
+        }
+        available += trailing.end - trailing.offset;
+        cursor.start = trailing.end;
+    }
+
+    return available;
+}
+
+static bool mkv_rebuild_seekhead(file_t * p_file, const mkv_top_t * p_top, const mkv_reloc_t * p_reloc)
 {
     bool ok = false;
     byte_span_t old_payload = { 0 };
     byte_buffer_t new_payload = { 0 };
     byte_buffer_t full_bytes = { 0 };
     byte_span_t out_span = { 0 };
+    byte_span_t payload_span = { 0 };
     seek_rebuild_t rebuild = { 0 };
-    mkv_range_t cursor = { 0 };
-    mkv_element_t trailing = { 0 };
-    uint8_t * p_header = NULL;
     uint64_t available = 0u;
-    uint64_t total = 0u;
     uint64_t leftover = 0u;
-    uint32_t size_length = 0u;
-    uint32_t chosen_length = 0u;
 
     if (MKV_SEEKHEAD_LOAD_MAX < p_top->seekhead.data_size)
     {
@@ -1632,60 +1783,24 @@ static bool mkv_rebuild_seekhead(file_t * p_file, const mkv_top_t * p_top, uint6
         goto cleanup;
     }
     rebuild.p_payload = &old_payload;
-    rebuild.new_position = new_position;
+    rebuild.p_reloc = p_reloc;
     rebuild.p_out = &new_payload;
     if (false == mkv_build_seek_payload(&rebuild))
     {
         goto cleanup;
     }
-    available = p_top->seekhead.end - p_top->seekhead.offset;
-    cursor.start = p_top->seekhead.end;
-    cursor.end = p_top->segment.end;
-    if ((true == mkv_read_element(p_file, &cursor, &trailing)) && (MKV_ID_VOID == trailing.id))
-    {
-        available += trailing.end - trailing.offset;
-    }
-    chosen_length = 0u;
-    for (size_length = mkv_size_length_min(new_payload.size); size_length <= MKV_SIZE_MAX_BYTES; size_length++)
-    {
-        total = MKV_SEGMENT_ID_BYTES + size_length + new_payload.size;
-        if (total == available)
-        {
-            chosen_length = size_length;
-            leftover = 0u;
-            break;
-        }
-    }
-    if (0u == chosen_length)
-    {
-        size_length = mkv_size_length_min(new_payload.size);
-        total = MKV_SEGMENT_ID_BYTES + size_length + new_payload.size;
-        if (available >= (total + MKV_VOID_MIN_BYTES))
-        {
-            chosen_length = size_length;
-            leftover = available - total;
-        }
-    }
-    if (0u == chosen_length)
-    {
-        goto cleanup;
-    }
-    p_header = (uint8_t *)mem_alloc(MKV_SEGMENT_ID_BYTES + MKV_SIZE_MAX_BYTES);
-    if (NULL == p_header)
-    {
-        goto cleanup;
-    }
-    be_write_u32(p_header, MKV_ID_SEEKHEAD);
-    mkv_encode_size(&p_header[MKV_SEGMENT_ID_BYTES], new_payload.size, chosen_length);
     if (false == buf_init(&full_bytes, 0u))
     {
         goto cleanup;
     }
-    if (false == buf_append(&full_bytes, p_header, MKV_SEGMENT_ID_BYTES + chosen_length))
+    payload_span.p_data = new_payload.p_data;
+    payload_span.size = new_payload.size;
+    if (false == mkv_append_element(&full_bytes, MKV_ID_SEEKHEAD, &payload_span))
     {
         goto cleanup;
     }
-    if (false == buf_append(&full_bytes, new_payload.p_data, new_payload.size))
+    available = mkv_span_with_trailing_void(p_file, p_top, &p_top->seekhead);
+    if (false == mkv_fit_in_span(available, full_bytes.size, &leftover))
     {
         goto cleanup;
     }
@@ -1708,7 +1823,6 @@ cleanup:
     span_free(&old_payload);
     buf_free(&new_payload);
     buf_free(&full_bytes);
-    mem_free(p_header);
 
     return ok;
 }
@@ -1717,24 +1831,14 @@ static bool mkv_relocate_check(file_t * p_file, const mkv_top_t * p_top)
 {
     bool ok = false;
 
-    if (false == p_top->info_found)
-    {
-        con_write_line(L"Error: could not locate the SegmentInfo element.");
-        goto cleanup;
-    }
     if (false == p_top->seekhead_found)
     {
-        con_write_line(L"Error: the file has no SeekHead index, so SegmentInfo cannot be relocated to make room for the title. Remux the file (for example with mkvmerge).");
+        con_write_line(L"Error: the file has no SeekHead index, so the edited element cannot be relocated to the end of the file. Remux the file (for example with mkvmerge).");
         goto cleanup;
     }
     if ((false == p_top->segment.size_unknown) && (p_top->segment.end != p_file->size))
     {
-        con_write_line(L"Error: data exists after the Segment element; refusing to relocate SegmentInfo.");
-        goto cleanup;
-    }
-    if (MKV_INFO_LOAD_MAX < p_top->info.data_size)
-    {
-        con_write_line(L"Error: the SegmentInfo element is unreasonably large; refusing to edit.");
+        con_write_line(L"Error: data exists after the Segment element; refusing to relocate elements.");
         goto cleanup;
     }
     ok = true;
@@ -1744,28 +1848,63 @@ cleanup:
     return ok;
 }
 
-static bool mkv_relocate_info(file_t * p_file, const edit_item_t * p_item)
+typedef struct
+{
+    file_t * p_file;
+    const mkv_top_t * p_top;
+    const mkv_element_t * p_old;
+    const byte_buffer_t * p_new_bytes;
+    uint32_t target_id;
+} mkv_relocation_t;
+
+static bool mkv_update_segment_size(const mkv_relocation_t * p_relocation, uint64_t appended)
 {
     bool ok = false;
-    mkv_top_t top = { 0 };
-    mkv_seek_list_t * p_list = NULL;
-    byte_span_t old_payload = { 0 };
-    byte_span_t utf8_value = { 0 };
-    byte_span_t out_span = { 0 };
     byte_span_t size_field = { 0 };
-    byte_buffer_t new_info = { 0 };
-    uint64_t new_info_offset = 0u;
-    uint64_t new_position = 0u;
-    uint64_t new_segment_size = 0u;
     uint32_t segment_size_length = 0u;
-    bool patch_in_place = false;
+    uint64_t new_segment_size = 0u;
+    const mkv_element_t * p_segment = NULL;
 
-    if (false == mkv_scan_top(p_file, &top))
+    p_segment = &p_relocation->p_top->segment;
+    if (true == p_segment->size_unknown)
     {
-        con_write_line(L"Error: could not parse the top-level EBML structure.");
+        ok = true;
         goto cleanup;
     }
-    if (false == mkv_relocate_check(p_file, &top))
+    segment_size_length = (uint32_t)(p_segment->data_offset - p_segment->offset - MKV_SEGMENT_ID_BYTES);
+    new_segment_size = p_segment->data_size + appended;
+    if ((MKV_SIZE_MAX_BYTES < segment_size_length) || (new_segment_size > ((1ull << (MKV_VINT_DATA_BITS * segment_size_length)) - MKV_VINT_RESERVED)))
+    {
+        con_write_line(L"Error: the Segment size field cannot hold the grown size.");
+        goto cleanup;
+    }
+    if (false == span_alloc(&size_field, segment_size_length))
+    {
+        goto cleanup;
+    }
+    mkv_encode_size(size_field.p_data, new_segment_size, segment_size_length);
+    if (false == file_write_at(p_relocation->p_file, p_segment->offset + MKV_SEGMENT_ID_BYTES, &size_field))
+    {
+        con_write_line(L"Error: could not update the Segment size field.");
+        goto cleanup;
+    }
+    ok = true;
+
+cleanup:
+    span_free(&size_field);
+
+    return ok;
+}
+
+static bool mkv_relocate_element(const mkv_relocation_t * p_relocation)
+{
+    bool ok = false;
+    mkv_seek_list_t * p_list = NULL;
+    mkv_reloc_t reloc = { 0 };
+    byte_span_t out_span = { 0 };
+    bool patch_in_place = false;
+
+    if (false == mkv_relocate_check(p_relocation->p_file, p_relocation->p_top))
     {
         goto cleanup;
     }
@@ -1774,14 +1913,81 @@ static bool mkv_relocate_info(file_t * p_file, const edit_item_t * p_item)
     {
         goto cleanup;
     }
-    if (false == mkv_collect_seek_list(p_file, &top, p_list))
+    if (false == mkv_collect_seek_list(p_relocation->p_file, p_relocation->p_top, p_list))
     {
         con_write_line(L"Error: could not parse the SeekHead index.");
         goto cleanup;
     }
-    new_info_offset = p_file->size;
-    new_position = new_info_offset - top.segment.data_offset;
-    patch_in_place = mkv_seek_positions_fit(p_list, new_position);
+    reloc.target_id = p_relocation->target_id;
+    reloc.new_position = p_relocation->p_file->size - p_relocation->p_top->segment.data_offset;
+    patch_in_place = mkv_seek_positions_fit(p_list, &reloc);
+    out_span.p_data = p_relocation->p_new_bytes->p_data;
+    out_span.size = p_relocation->p_new_bytes->size;
+    if (false == file_append(p_relocation->p_file, &out_span))
+    {
+        con_write_line(L"Error: could not append the relocated element.");
+        goto cleanup;
+    }
+    if (false == mkv_update_segment_size(p_relocation, out_span.size))
+    {
+        goto cleanup;
+    }
+    if (true == patch_in_place)
+    {
+        if (false == mkv_patch_seek_positions(p_relocation->p_file, p_list, &reloc))
+        {
+            con_write_line(L"Error: could not update the SeekHead position entry.");
+            goto cleanup;
+        }
+    }
+    else
+    {
+        if (false == mkv_rebuild_seekhead(p_relocation->p_file, p_relocation->p_top, &reloc))
+        {
+            con_write_line(L"Error: the SeekHead index cannot be enlarged to reference the relocated element (no reusable Void space next to it). Remux the file (for example with mkvmerge).");
+            goto cleanup;
+        }
+    }
+    if (NULL != p_relocation->p_old)
+    {
+        if (false == mkv_write_void(p_relocation->p_file, p_relocation->p_old->offset, p_relocation->p_old->end - p_relocation->p_old->offset))
+        {
+            con_write_line(L"Error: could not void the old element.");
+            goto cleanup;
+        }
+    }
+    ok = true;
+
+cleanup:
+    mem_free(p_list);
+
+    return ok;
+}
+
+static bool mkv_relocate_info(file_t * p_file, const edit_item_t * p_item)
+{
+    bool ok = false;
+    mkv_top_t top = { 0 };
+    byte_span_t old_payload = { 0 };
+    byte_span_t utf8_value = { 0 };
+    byte_buffer_t new_info = { 0 };
+    mkv_relocation_t relocation = { 0 };
+
+    if (false == mkv_scan_top(p_file, &top))
+    {
+        con_write_line(L"Error: could not parse the top-level EBML structure.");
+        goto cleanup;
+    }
+    if (false == top.info_found)
+    {
+        con_write_line(L"Error: could not locate the SegmentInfo element.");
+        goto cleanup;
+    }
+    if (MKV_INFO_LOAD_MAX < top.info.data_size)
+    {
+        con_write_line(L"Error: the SegmentInfo element is unreasonably large; refusing to edit.");
+        goto cleanup;
+    }
     if (false == span_alloc(&old_payload, top.info.data_size))
     {
         goto cleanup;
@@ -1803,80 +2009,792 @@ static bool mkv_relocate_info(file_t * p_file, const edit_item_t * p_item)
         con_write_line(L"Error: could not rebuild the SegmentInfo element (the existing one may be corrupt).");
         goto cleanup;
     }
-    if (false == top.segment.size_unknown)
+    relocation.p_file = p_file;
+    relocation.p_top = &top;
+    relocation.p_old = &top.info;
+    relocation.p_new_bytes = &new_info;
+    relocation.target_id = MKV_ID_INFO;
+    ok = mkv_relocate_element(&relocation);
+
+cleanup:
+    span_free(&old_payload);
+    span_free(&utf8_value);
+    buf_free(&new_info);
+
+    return ok;
+}
+
+static bool mkv_tag_is_global(const byte_span_t * p_tag_body)
+{
+    bool global = true;
+    mem_child_t child = { 0 };
+    mem_child_t target_child = { 0 };
+    byte_span_t targets_body = { 0 };
+    byte_span_t value = { 0 };
+    uint64_t offset = 0u;
+    uint64_t target_offset = 0u;
+
+    while (true == mkv_mem_child(p_tag_body, offset, &child))
     {
-        segment_size_length = (uint32_t)(top.segment.data_offset - top.segment.offset - MKV_SEGMENT_ID_BYTES);
-        new_segment_size = top.segment.data_size + new_info.size;
-        if ((MKV_SIZE_MAX_BYTES < segment_size_length) || (new_segment_size > ((1ull << (MKV_VINT_DATA_BITS * segment_size_length)) - 2ull)))
+        if (MKV_ID_TARGETS == child.id)
         {
-            con_write_line(L"Error: the Segment size field cannot hold the grown size.");
+            targets_body.p_data = &p_tag_body->p_data[child.data_offset];
+            targets_body.size = child.data_size;
+            target_offset = 0u;
+            while (true == mkv_mem_child(&targets_body, target_offset, &target_child))
+            {
+                if (MKV_ID_TARGET_TYPE_VALUE == target_child.id)
+                {
+                    value.p_data = &targets_body.p_data[target_child.data_offset];
+                    value.size = target_child.data_size;
+                    if (MKV_TARGET_TYPE_GLOBAL != mkv_uint_from_span(&value))
+                    {
+                        global = false;
+                    }
+                }
+                if ((MKV_ID_TAG_TRACK_UID == target_child.id) || (MKV_ID_TAG_EDITION_UID == target_child.id) || (MKV_ID_TAG_CHAPTER_UID == target_child.id) || (MKV_ID_TAG_ATTACHMENT_UID == target_child.id))
+                {
+                    value.p_data = &targets_body.p_data[target_child.data_offset];
+                    value.size = target_child.data_size;
+                    if (0u != mkv_uint_from_span(&value))
+                    {
+                        global = false;
+                    }
+                }
+                target_offset += target_child.total;
+            }
+        }
+        offset += child.total;
+    }
+
+    return global;
+}
+
+static wchar_t * mkv_simple_tag_field(const byte_span_t * p_simple_body, uint32_t field_id)
+{
+    wchar_t * p_text = NULL;
+    mem_child_t child = { 0 };
+    byte_span_t value = { 0 };
+    str_builder_t builder = { 0 };
+    uint64_t offset = 0u;
+
+    while (true == mkv_mem_child(p_simple_body, offset, &child))
+    {
+        if (field_id == child.id)
+        {
+            value.p_data = &p_simple_body->p_data[child.data_offset];
+            value.size = child.data_size;
+            sb_utf8_span(&builder, &value);
+            p_text = sb_take(&builder);
             goto cleanup;
         }
+        offset += child.total;
     }
-    out_span.p_data = new_info.p_data;
-    out_span.size = new_info.size;
-    if (false == file_append(p_file, &out_span))
+
+cleanup:
+    sb_free(&builder);
+
+    return p_text;
+}
+
+static bool mkv_collect_simple_tags(const byte_span_t * p_tag_body, tag_set_t * p_tags)
+{
+    bool ok = true;
+    mem_child_t child = { 0 };
+    byte_span_t simple_body = { 0 };
+    wchar_t * p_name = NULL;
+    wchar_t * p_value = NULL;
+    const meta_key_t * p_key = NULL;
+    uint64_t offset = 0u;
+
+    while (true == mkv_mem_child(p_tag_body, offset, &child))
     {
-        con_write_line(L"Error: could not append the relocated SegmentInfo.");
+        if (MKV_ID_SIMPLE_TAG == child.id)
+        {
+            simple_body.p_data = &p_tag_body->p_data[child.data_offset];
+            simple_body.size = child.data_size;
+            p_name = mkv_simple_tag_field(&simple_body, MKV_ID_TAG_NAME);
+            p_key = meta_key_by_mkv(p_name);
+            mem_free(p_name);
+            if ((NULL != p_key) && (NULL == tag_set_get(p_tags, p_key)))
+            {
+                p_value = mkv_simple_tag_field(&simple_body, MKV_ID_TAG_STRING);
+                if (NULL != p_value)
+                {
+                    if (false == tag_set_add(p_tags, p_key, p_value))
+                    {
+                        ok = false;
+                        goto cleanup;
+                    }
+                }
+            }
+        }
+        offset += child.total;
+    }
+
+cleanup:
+
+    return ok;
+}
+
+static bool mkv_load_tags_payload(file_t * p_file, const mkv_top_t * p_top, byte_span_t * p_payload)
+{
+    bool ok = false;
+
+    p_payload->p_data = NULL;
+    p_payload->size = 0u;
+    if (false == p_top->tags_found)
+    {
+        ok = true;
         goto cleanup;
     }
-    if (false == top.segment.size_unknown)
+    if (MKV_TAGS_LOAD_MAX < p_top->tags.data_size)
     {
-        if (false == span_alloc(&size_field, segment_size_length))
-        {
-            goto cleanup;
-        }
-        mkv_encode_size(size_field.p_data, new_segment_size, segment_size_length);
-        if (false == file_write_at(p_file, top.segment.offset + MKV_SEGMENT_ID_BYTES, &size_field))
-        {
-            con_write_line(L"Error: could not update the Segment size field.");
-            goto cleanup;
-        }
-    }
-    if (true == patch_in_place)
-    {
-        if (false == mkv_patch_seek_positions(p_file, p_list, new_position))
-        {
-            con_write_line(L"Error: could not update the SeekHead position entry.");
-            goto cleanup;
-        }
-    }
-    else
-    {
-        if (false == mkv_rebuild_seekhead(p_file, &top, new_position))
-        {
-            con_write_line(L"Error: the SeekHead index cannot be enlarged to reference the relocated SegmentInfo (no reusable Void space next to it). Remux the file (for example with mkvmerge).");
-            goto cleanup;
-        }
-    }
-    if (false == mkv_write_void(p_file, top.info.offset, top.info.end - top.info.offset))
-    {
-        con_write_line(L"Error: could not void the old SegmentInfo element.");
         goto cleanup;
+    }
+    if (0u == p_top->tags.data_size)
+    {
+        ok = true;
+        goto cleanup;
+    }
+    if (false == span_alloc(p_payload, p_top->tags.data_size))
+    {
+        goto cleanup;
+    }
+    ok = file_read_at(p_file, p_top->tags.data_offset, p_payload);
+    if (false == ok)
+    {
+        span_free(p_payload);
+    }
+
+cleanup:
+
+    return ok;
+}
+
+static bool mkv_read_global_tags(const byte_span_t * p_tags_payload, tag_set_t * p_tags)
+{
+    bool ok = true;
+    mem_child_t child = { 0 };
+    byte_span_t tag_body = { 0 };
+    uint64_t offset = 0u;
+
+    while (true == mkv_mem_child(p_tags_payload, offset, &child))
+    {
+        if (MKV_ID_TAG == child.id)
+        {
+            tag_body.p_data = &p_tags_payload->p_data[child.data_offset];
+            tag_body.size = child.data_size;
+            if (true == mkv_tag_is_global(&tag_body))
+            {
+                if (false == mkv_collect_simple_tags(&tag_body, p_tags))
+                {
+                    ok = false;
+                    goto cleanup;
+                }
+            }
+        }
+        offset += child.total;
+    }
+
+cleanup:
+
+    return ok;
+}
+
+static bool mkv_item_targets_tags(const edit_item_t * p_item)
+{
+    bool targets = false;
+
+    targets = ((NULL != p_item->p_key->p_mkv_tag) && (false == str_iequals(p_item->p_key->p_name, L"title")));
+
+    return targets;
+}
+
+static bool mkv_request_names_tag(const edit_request_t * p_request, const byte_span_t * p_simple_body)
+{
+    bool named = false;
+    wchar_t * p_name = NULL;
+    uint32_t index = 0u;
+    const edit_item_t * p_item = NULL;
+
+    p_name = mkv_simple_tag_field(p_simple_body, MKV_ID_TAG_NAME);
+    if (NULL == p_name)
+    {
+        goto cleanup;
+    }
+    for (index = 0u; index < p_request->count; index++)
+    {
+        p_item = &p_request->p_items[index];
+        if ((NULL != p_item->p_key->p_mkv_tag) && (true == str_iequals(p_name, p_item->p_key->p_mkv_tag)))
+        {
+            named = true;
+            goto cleanup;
+        }
+    }
+
+cleanup:
+    mem_free(p_name);
+
+    return named;
+}
+
+static bool mkv_append_simple_tag(byte_buffer_t * p_out, const wchar_t * p_name, const wchar_t * p_value)
+{
+    bool ok = false;
+    byte_buffer_t body = { 0 };
+    byte_span_t name_utf8 = { 0 };
+    byte_span_t value_utf8 = { 0 };
+    byte_span_t language = { 0 };
+    byte_span_t body_span = { 0 };
+
+    if (false == buf_init(&body, 0u))
+    {
+        goto cleanup;
+    }
+    if ((false == wide_to_utf8(p_name, &name_utf8)) || (false == wide_to_utf8(p_value, &value_utf8)))
+    {
+        goto cleanup;
+    }
+    if (false == wide_to_utf8(L"und", &language))
+    {
+        goto cleanup;
+    }
+    if (false == mkv_append_element(&body, MKV_ID_TAG_NAME, &name_utf8))
+    {
+        goto cleanup;
+    }
+    if (false == mkv_append_element(&body, MKV_ID_TAG_LANGUAGE, &language))
+    {
+        goto cleanup;
+    }
+    if (false == mkv_append_element(&body, MKV_ID_TAG_STRING, &value_utf8))
+    {
+        goto cleanup;
+    }
+    body_span.p_data = body.p_data;
+    body_span.size = body.size;
+    ok = mkv_append_element(p_out, MKV_ID_SIMPLE_TAG, &body_span);
+
+cleanup:
+    buf_free(&body);
+    span_free(&name_utf8);
+    span_free(&value_utf8);
+    span_free(&language);
+
+    return ok;
+}
+
+static bool mkv_append_new_simple_tags(byte_buffer_t * p_out, const edit_request_t * p_request, bool skip_title)
+{
+    bool ok = true;
+    uint32_t index = 0u;
+    const edit_item_t * p_item = NULL;
+    meta_pair_t pair = { 0 };
+    wchar_t * p_number = NULL;
+
+    for (index = 0u; index < p_request->count; index++)
+    {
+        p_item = &p_request->p_items[index];
+        if ((true == p_item->remove) || (NULL == p_item->p_key->p_mkv_tag))
+        {
+            continue;
+        }
+        if ((true == skip_title) && (false == mkv_item_targets_tags(p_item)))
+        {
+            continue;
+        }
+        if (META_KIND_PAIR == p_item->p_key->kind)
+        {
+            if (false == meta_pair_parse(p_item->p_value, &pair))
+            {
+                ok = false;
+                goto cleanup;
+            }
+            pair.has_total = false;
+            p_number = meta_pair_format(&pair);
+            ok = mkv_append_simple_tag(p_out, p_item->p_key->p_mkv_tag, p_number);
+            mem_free(p_number);
+            if (false == ok)
+            {
+                goto cleanup;
+            }
+            continue;
+        }
+        if (false == mkv_append_simple_tag(p_out, p_item->p_key->p_mkv_tag, p_item->p_value))
+        {
+            ok = false;
+            goto cleanup;
+        }
+    }
+
+cleanup:
+
+    return ok;
+}
+
+typedef struct
+{
+    const byte_span_t * p_old_payload;
+    const edit_request_t * p_request;
+    byte_buffer_t * p_out;
+    bool global_seen;
+    bool title_present_in_tags;
+    uint64_t content_count;
+} tags_rebuild_t;
+
+static bool mkv_rebuild_global_tag(tags_rebuild_t * p_rebuild, const byte_span_t * p_tag_body)
+{
+    bool ok = false;
+    byte_buffer_t body = { 0 };
+    byte_span_t body_span = { 0 };
+    byte_span_t simple_body = { 0 };
+    mem_child_t child = { 0 };
+    uint64_t offset = 0u;
+    uint64_t kept = 0u;
+    uint64_t added = 0u;
+    uint64_t before = 0u;
+    wchar_t * p_name = NULL;
+
+    if (false == buf_init(&body, 0u))
+    {
+        goto cleanup;
+    }
+    while (true == mkv_mem_child(p_tag_body, offset, &child))
+    {
+        if (MKV_ID_CRC32 == child.id)
+        {
+            offset += child.total;
+            continue;
+        }
+        if (MKV_ID_SIMPLE_TAG == child.id)
+        {
+            simple_body.p_data = &p_tag_body->p_data[child.data_offset];
+            simple_body.size = child.data_size;
+            p_name = mkv_simple_tag_field(&simple_body, MKV_ID_TAG_NAME);
+            if ((NULL != p_name) && (true == str_iequals(p_name, L"TITLE")))
+            {
+                p_rebuild->title_present_in_tags = true;
+            }
+            mem_free(p_name);
+            if (true == mkv_request_names_tag(p_rebuild->p_request, &simple_body))
+            {
+                offset += child.total;
+                continue;
+            }
+            kept++;
+        }
+        if (false == buf_append(&body, &p_tag_body->p_data[child.offset], child.total))
+        {
+            goto cleanup;
+        }
+        offset += child.total;
+    }
+    before = body.size;
+    if (false == mkv_append_new_simple_tags(&body, p_rebuild->p_request, (false == p_rebuild->title_present_in_tags)))
+    {
+        goto cleanup;
+    }
+    added = (body.size > before) ? 1u : 0u;
+    p_rebuild->content_count += kept;
+    if ((0u == kept) && (0u == added))
+    {
+        ok = true;
+        goto cleanup;
+    }
+    if (0u != added)
+    {
+        p_rebuild->content_count++;
+    }
+    body_span.p_data = body.p_data;
+    body_span.size = body.size;
+    ok = mkv_append_element(p_rebuild->p_out, MKV_ID_TAG, &body_span);
+
+cleanup:
+    buf_free(&body);
+
+    return ok;
+}
+
+static bool mkv_append_global_tag(tags_rebuild_t * p_rebuild)
+{
+    bool ok = false;
+    byte_buffer_t body = { 0 };
+    byte_buffer_t targets = { 0 };
+    byte_span_t span = { 0 };
+    uint64_t before = 0u;
+
+    if ((false == buf_init(&body, 0u)) || (false == buf_init(&targets, 0u)))
+    {
+        goto cleanup;
+    }
+    if (false == mkv_append_uint_element(&targets, MKV_ID_TARGET_TYPE_VALUE, MKV_TARGET_TYPE_GLOBAL))
+    {
+        goto cleanup;
+    }
+    span.p_data = targets.p_data;
+    span.size = targets.size;
+    if (false == mkv_append_element(&body, MKV_ID_TARGETS, &span))
+    {
+        goto cleanup;
+    }
+    before = body.size;
+    if (false == mkv_append_new_simple_tags(&body, p_rebuild->p_request, true))
+    {
+        goto cleanup;
+    }
+    if (body.size == before)
+    {
+        ok = true;
+        goto cleanup;
+    }
+    p_rebuild->content_count++;
+    span.p_data = body.p_data;
+    span.size = body.size;
+    ok = mkv_append_element(p_rebuild->p_out, MKV_ID_TAG, &span);
+
+cleanup:
+    buf_free(&body);
+    buf_free(&targets);
+
+    return ok;
+}
+
+static bool mkv_build_new_tags(tags_rebuild_t * p_rebuild)
+{
+    bool ok = false;
+    mem_child_t child = { 0 };
+    byte_span_t tag_body = { 0 };
+    uint64_t offset = 0u;
+
+    while (offset < p_rebuild->p_old_payload->size)
+    {
+        if (false == mkv_mem_child(p_rebuild->p_old_payload, offset, &child))
+        {
+            goto cleanup;
+        }
+        if ((MKV_ID_CRC32 == child.id) || (MKV_ID_VOID == child.id))
+        {
+            offset += child.total;
+            continue;
+        }
+        if (MKV_ID_TAG == child.id)
+        {
+            tag_body.p_data = &p_rebuild->p_old_payload->p_data[child.data_offset];
+            tag_body.size = child.data_size;
+            if ((false == p_rebuild->global_seen) && (true == mkv_tag_is_global(&tag_body)))
+            {
+                p_rebuild->global_seen = true;
+                if (false == mkv_rebuild_global_tag(p_rebuild, &tag_body))
+                {
+                    goto cleanup;
+                }
+                offset += child.total;
+                continue;
+            }
+            p_rebuild->content_count++;
+        }
+        if (false == buf_append(p_rebuild->p_out, &p_rebuild->p_old_payload->p_data[child.offset], child.total))
+        {
+            goto cleanup;
+        }
+        offset += child.total;
+    }
+    if (false == p_rebuild->global_seen)
+    {
+        if (false == mkv_append_global_tag(p_rebuild))
+        {
+            goto cleanup;
+        }
     }
     ok = true;
 
 cleanup:
-    mem_free(p_list);
-    span_free(&old_payload);
-    span_free(&utf8_value);
-    span_free(&size_field);
-    buf_free(&new_info);
 
     return ok;
+}
+
+static bool mkv_write_tags_in_place(file_t * p_file, const mkv_top_t * p_top, const byte_buffer_t * p_new_tags)
+{
+    bool ok = false;
+    uint64_t available = 0u;
+    uint64_t leftover = 0u;
+    byte_span_t out_span = { 0 };
+
+    available = mkv_span_with_trailing_void(p_file, p_top, &p_top->tags);
+    if (false == mkv_fit_in_span(available, p_new_tags->size, &leftover))
+    {
+        goto cleanup;
+    }
+    out_span.p_data = p_new_tags->p_data;
+    out_span.size = p_new_tags->size;
+    if (false == file_write_at(p_file, p_top->tags.offset, &out_span))
+    {
+        goto cleanup;
+    }
+    if (0u != leftover)
+    {
+        if (false == mkv_write_void(p_file, p_top->tags.offset + p_new_tags->size, leftover))
+        {
+            goto cleanup;
+        }
+    }
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static bool mkv_apply_tags_edits(file_t * p_file, const edit_request_t * p_request, bool dry_run)
+{
+    bool ok = false;
+    mkv_top_t top = { 0 };
+    byte_span_t old_payload = { 0 };
+    byte_buffer_t new_payload = { 0 };
+    byte_buffer_t new_tags = { 0 };
+    byte_span_t payload_span = { 0 };
+    tags_rebuild_t rebuild = { 0 };
+    mkv_relocation_t relocation = { 0 };
+    uint64_t available = 0u;
+    uint64_t leftover = 0u;
+
+    if (false == mkv_scan_top(p_file, &top))
+    {
+        con_write_line(L"Error: could not parse the top-level EBML structure.");
+        goto cleanup;
+    }
+    if (false == mkv_load_tags_payload(p_file, &top, &old_payload))
+    {
+        con_write_line(L"Error: could not read the Tags element (it may be corrupt or unreasonably large).");
+        goto cleanup;
+    }
+    if ((false == buf_init(&new_payload, 0u)) || (false == buf_init(&new_tags, 0u)))
+    {
+        goto cleanup;
+    }
+    rebuild.p_old_payload = &old_payload;
+    rebuild.p_request = p_request;
+    rebuild.p_out = &new_payload;
+    if (false == mkv_build_new_tags(&rebuild))
+    {
+        con_write_line(L"Error: could not rebuild the Tags element (the existing one may be corrupt).");
+        goto cleanup;
+    }
+    if (0u == rebuild.content_count)
+    {
+        if (true == dry_run)
+        {
+            con_write_line(L"Dry run: the Tags element would be emptied and voided in place.");
+            ok = true;
+            goto cleanup;
+        }
+        if (false == top.tags_found)
+        {
+            con_write_line(L"Updated: no Tags element exists and the requested tags were already absent.");
+            ok = true;
+            goto cleanup;
+        }
+        ok = mkv_write_void(p_file, top.tags.offset, top.tags.end - top.tags.offset);
+        if (true == ok)
+        {
+            con_write_line(L"Updated: all tags removed; the Tags element was voided in place.");
+        }
+        goto cleanup;
+    }
+    payload_span.p_data = new_payload.p_data;
+    payload_span.size = new_payload.size;
+    if (false == mkv_append_element(&new_tags, MKV_ID_TAGS, &payload_span))
+    {
+        goto cleanup;
+    }
+    if (true == top.tags_found)
+    {
+        available = mkv_span_with_trailing_void(p_file, &top, &top.tags);
+        if (true == mkv_fit_in_span(available, new_tags.size, &leftover))
+        {
+            if (true == dry_run)
+            {
+                con_write_line(L"Dry run: the Tags element would be rewritten in place (it fits in the existing space).");
+                ok = true;
+                goto cleanup;
+            }
+            ok = mkv_write_tags_in_place(p_file, &top, &new_tags);
+            if (true == ok)
+            {
+                con_write_line(L"Updated: Tags rewritten in place.");
+            }
+            goto cleanup;
+        }
+    }
+    if (true == dry_run)
+    {
+        con_write_line((true == top.tags_found) ? L"Dry run: the Tags element would be relocated to the end of the file and the SeekHead updated." : L"Dry run: a new Tags element would be appended to the end of the file and the SeekHead updated.");
+        ok = mkv_relocate_check(p_file, &top);
+        goto cleanup;
+    }
+    relocation.p_file = p_file;
+    relocation.p_top = &top;
+    relocation.p_old = (true == top.tags_found) ? &top.tags : NULL;
+    relocation.p_new_bytes = &new_tags;
+    relocation.target_id = MKV_ID_TAGS;
+    ok = mkv_relocate_element(&relocation);
+    if (true == ok)
+    {
+        con_write_line((true == top.tags_found) ? L"Updated: Tags relocated to the end of the file and the SeekHead index updated." : L"Updated: Tags element appended to the end of the file and the SeekHead index updated.");
+    }
+
+cleanup:
+    span_free(&old_payload);
+    buf_free(&new_payload);
+    buf_free(&new_tags);
+
+    return ok;
+}
+
+static bool mkv_apply_title_edits(file_t * p_file, const edit_request_t * p_request)
+{
+    bool ok = false;
+    mkv_range_t info_range = { 0 };
+    uint32_t index = 0u;
+    const edit_item_t * p_item = NULL;
+
+    if (false == mkv_locate_info(p_file, &info_range))
+    {
+        con_write_line(L"Error: could not locate the SegmentInfo element.");
+        goto cleanup;
+    }
+    mkv_void_crc(p_file, &info_range);
+    for (index = 0u; index < p_request->count; index++)
+    {
+        p_item = &p_request->p_items[index];
+        if (false == str_iequals(p_item->p_key->p_name, L"title"))
+        {
+            continue;
+        }
+        if (true == mkv_apply_title_edit(p_file, &info_range, p_item))
+        {
+            continue;
+        }
+        if (true == p_item->remove)
+        {
+            con_write_line(L"Error: failed to remove the title element.");
+            goto cleanup;
+        }
+        if (false == mkv_relocate_info(p_file, p_item))
+        {
+            goto cleanup;
+        }
+        if (false == mkv_locate_info(p_file, &info_range))
+        {
+            con_write_line(L"Error: could not re-locate the SegmentInfo element after relocation.");
+            goto cleanup;
+        }
+    }
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static bool mkv_title_in_tags(file_t * p_file)
+{
+    bool present = false;
+    mkv_top_t top = { 0 };
+    byte_span_t payload = { 0 };
+    mem_child_t child = { 0 };
+    mem_child_t simple = { 0 };
+    byte_span_t tag_body = { 0 };
+    byte_span_t simple_body = { 0 };
+    wchar_t * p_name = NULL;
+    uint64_t offset = 0u;
+    uint64_t simple_offset = 0u;
+
+    if ((false == mkv_scan_top(p_file, &top)) || (false == mkv_load_tags_payload(p_file, &top, &payload)))
+    {
+        goto cleanup;
+    }
+    while ((false == present) && (true == mkv_mem_child(&payload, offset, &child)))
+    {
+        if (MKV_ID_TAG == child.id)
+        {
+            tag_body.p_data = &payload.p_data[child.data_offset];
+            tag_body.size = child.data_size;
+            simple_offset = 0u;
+            while ((false == present) && (true == mkv_tag_is_global(&tag_body)) && (true == mkv_mem_child(&tag_body, simple_offset, &simple)))
+            {
+                if (MKV_ID_SIMPLE_TAG == simple.id)
+                {
+                    simple_body.p_data = &tag_body.p_data[simple.data_offset];
+                    simple_body.size = simple.data_size;
+                    p_name = mkv_simple_tag_field(&simple_body, MKV_ID_TAG_NAME);
+                    present = ((NULL != p_name) && (true == str_iequals(p_name, L"TITLE")));
+                    mem_free(p_name);
+                }
+                simple_offset += simple.total;
+            }
+        }
+        offset += child.total;
+    }
+
+cleanup:
+    span_free(&payload);
+
+    return present;
+}
+
+static void mkv_count_request(const edit_request_t * p_request, uint32_t * p_title_count, uint32_t * p_tag_count)
+{
+    uint32_t index = 0u;
+
+    *p_title_count = 0u;
+    *p_tag_count = 0u;
+    for (index = 0u; index < p_request->count; index++)
+    {
+        if (true == str_iequals(p_request->p_items[index].p_key->p_name, L"title"))
+        {
+            (*p_title_count)++;
+        }
+        if (true == mkv_item_targets_tags(&p_request->p_items[index]))
+        {
+            (*p_tag_count)++;
+        }
+    }
 }
 
 bool mkv_edit(const wchar_t * p_path, const edit_request_t * p_request)
 {
     bool ok = false;
     file_t rw_file = { 0 };
-    mkv_range_t info_range = { 0 };
-    uint32_t index = 0u;
+    uint32_t title_count = 0u;
+    uint32_t tag_count = 0u;
     bool file_opened = false;
 
     rw_file.h_file = INVALID_HANDLE_VALUE;
     if ((NULL == p_path) || (NULL == p_request))
     {
+        goto cleanup;
+    }
+    mkv_count_request(p_request, &title_count, &tag_count);
+    if (true == p_request->dry_run)
+    {
+        if (false == file_open(p_path, false, &rw_file))
+        {
+            con_write_line(L"Error: could not open the file for reading.");
+            goto cleanup;
+        }
+        file_opened = true;
+        if (0u != title_count)
+        {
+            con_write_line(L"Dry run: the segment title would be edited in SegmentInfo (in place when it fits, otherwise SegmentInfo is relocated to the end of the file).");
+        }
+        ok = (0u == tag_count) ? true : mkv_apply_tags_edits(&rw_file, p_request, true);
+        goto cleanup;
+    }
+    if ((true == p_request->keep_backup) && (false == file_make_backup(p_path)))
+    {
+        con_write_line(L"Error: could not create the backup copy.");
         goto cleanup;
     }
     if (false == file_open(p_path, true, &rw_file))
@@ -1885,40 +2803,18 @@ bool mkv_edit(const wchar_t * p_path, const edit_request_t * p_request)
         goto cleanup;
     }
     file_opened = true;
-    if (false == mkv_locate_info(&rw_file, &info_range))
+    if (0u != title_count)
     {
-        con_write_line(L"Error: could not locate the SegmentInfo element.");
-        goto cleanup;
+        if (false == mkv_apply_title_edits(&rw_file, p_request))
+        {
+            goto cleanup;
+        }
+        con_write_line(L"Updated: segment title written in SegmentInfo.");
     }
-    for (index = 0u; index < p_request->count; index++)
+    if ((0u != tag_count) || ((0u != title_count) && (true == mkv_title_in_tags(&rw_file))))
     {
-        if (false == p_request->p_items[index].p_key->mkv_supported)
+        if (false == mkv_apply_tags_edits(&rw_file, p_request, false))
         {
-            con_write(L"Error: the key \"");
-            con_write(p_request->p_items[index].p_key->p_name);
-            con_write_line(L"\" is not supported for Matroska files (only: title).");
-            goto cleanup;
-        }
-    }
-    mkv_void_crc(&rw_file, &info_range);
-    for (index = 0u; index < p_request->count; index++)
-    {
-        if (true == mkv_apply_title_edit(&rw_file, &info_range, &p_request->p_items[index]))
-        {
-            continue;
-        }
-        if (true == p_request->p_items[index].remove)
-        {
-            con_write_line(L"Error: failed to remove the title element.");
-            goto cleanup;
-        }
-        if (false == mkv_relocate_info(&rw_file, &p_request->p_items[index]))
-        {
-            goto cleanup;
-        }
-        if (false == mkv_locate_info(&rw_file, &info_range))
-        {
-            con_write_line(L"Error: could not re-locate the SegmentInfo element after relocation.");
             goto cleanup;
         }
     }
@@ -1936,9 +2832,11 @@ cleanup:
 bool mkv_read_tags(file_t * p_file, tag_set_t * p_tags)
 {
     bool ok = false;
+    mkv_top_t top = { 0 };
     mkv_range_t info_range = { 0 };
     mkv_find_t find = { 0 };
     byte_span_t value = { 0 };
+    byte_span_t tags_payload = { 0 };
     str_builder_t builder = { 0 };
     uint64_t read_size = 0u;
 
@@ -1947,43 +2845,47 @@ bool mkv_read_tags(file_t * p_file, tag_set_t * p_tags)
         goto cleanup;
     }
     ok = true;
-    if (false == mkv_locate_info(p_file, &info_range))
+    if (false == mkv_scan_top(p_file, &top))
     {
         goto cleanup;
     }
-    find.id = MKV_ID_TITLE;
-    if (false == mkv_find_child(p_file, &info_range, &find))
+    if (true == top.info_found)
     {
-        goto cleanup;
-    }
-    if (false == find.found)
-    {
-        goto cleanup;
-    }
-    read_size = find.element.data_size;
-    if (MKV_TAG_READ_MAX < read_size)
-    {
-        read_size = MKV_TAG_READ_MAX;
-    }
-    if (0u != read_size)
-    {
-        if (false == span_alloc(&value, read_size))
+        info_range.start = top.info.data_offset;
+        info_range.end = top.info.end;
+        find.id = MKV_ID_TITLE;
+        if ((true == mkv_find_child(p_file, &info_range, &find)) && (true == find.found))
         {
-            ok = false;
-            goto cleanup;
-        }
-        if (false == file_read_at(p_file, find.element.data_offset, &value))
-        {
-            ok = false;
-            goto cleanup;
+            read_size = find.element.data_size;
+            if (MKV_TAG_READ_MAX < read_size)
+            {
+                read_size = MKV_TAG_READ_MAX;
+            }
+            if (0u != read_size)
+            {
+                if ((false == span_alloc(&value, read_size)) || (false == file_read_at(p_file, find.element.data_offset, &value)))
+                {
+                    ok = false;
+                    goto cleanup;
+                }
+            }
+            sb_utf8_span(&builder, &value);
+            if (false == tag_set_add(p_tags, meta_key_find(L"title"), sb_take(&builder)))
+            {
+                ok = false;
+                goto cleanup;
+            }
         }
     }
-    sb_utf8_span(&builder, &value);
-    ok = tag_set_add(p_tags, meta_key_find(L"title"), sb_take(&builder));
+    if (true == mkv_load_tags_payload(p_file, &top, &tags_payload))
+    {
+        ok = mkv_read_global_tags(&tags_payload, p_tags);
+    }
 
 cleanup:
     sb_free(&builder);
     span_free(&value);
+    span_free(&tags_payload);
 
     return ok;
 }

@@ -3,8 +3,12 @@ setlocal enabledelayedexpansion
 
 rem Builds vmeta.exe (console) and vmetagui.exe (GUI): /W4 warnings, /O1 size optimization, no CRT (Win32 API only, x64).
 rem Runs from the repository root regardless of where it is invoked from.
+rem Pass /strict to treat warnings as errors (used by the test runner and CI).
 
 pushd "%~dp0.."
+
+set "STRICT="
+if /I "%~1"=="/strict" set "STRICT=/WX"
 
 if not exist build mkdir build
 
@@ -31,13 +35,15 @@ if errorlevel 1 (
 )
 
 :have_compiler
-cl /nologo /W4 /O1 /GS- /GR- /Zl /Fo:build\ /c src\platform.c src\meta_keys.c src\doc.c src\format.c src\mp4.c src\avi.c src\mkv.c src\main.c src\gui_main.c
+set "SOURCES=src\platform.c src\image.c src\meta_keys.c src\doc.c src\format.c src\riff.c src\mp4.c src\avi.c src\wave.c src\mkv.c src\flac.c src\main.c src\gui_main.c"
+
+cl /nologo /W4 %STRICT% /O1 /GS- /GR- /Zl /Fo:build\ /c %SOURCES%
 if errorlevel 1 exit /b 1
 
 rc /nologo /fo build\app.res res\app.rc
 if errorlevel 1 exit /b 1
 
-set "SHARED_OBJS=build\platform.obj build\meta_keys.obj build\doc.obj build\format.obj build\mp4.obj build\avi.obj build\mkv.obj build\app.res"
+set "SHARED_OBJS=build\platform.obj build\image.obj build\meta_keys.obj build\doc.obj build\format.obj build\riff.obj build\mp4.obj build\avi.obj build\wave.obj build\mkv.obj build\flac.obj build\app.res"
 
 set "HARDEN=/DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT"
 

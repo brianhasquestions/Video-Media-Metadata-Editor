@@ -7,16 +7,20 @@
 
 typedef struct
 {
-    const wchar_t * p_path;
+    path_list_t paths;
     edit_request_t request;
     bool help_requested;
+    bool keys_requested;
+    bool json_output;
+    bool summary_only;
+    bool usage_error;
 } app_args_t;
 
 /*
 Summary: Program entry point (no CRT); reads the command line, validates it, and dispatches
-         viewing or editing for the requested file, then exits the process.
+         viewing or editing for every requested file, then exits the process.
 Inputs: None (arguments come from GetCommandLineW).
-Outputs: None (exits with 0 on success, 1 on failure).
+Outputs: None (exits with 0 on success, 1 when any file failed, 2 on a usage error).
 */
 void entry_main(void);
 

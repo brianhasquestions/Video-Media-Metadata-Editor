@@ -1,0 +1,40 @@
+name: build-and-test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install ffmpeg (for cross-validation)
+        run: choco install ffmpeg -y --no-progress
+        continue-on-error: true
+
+      - name: Coding-standard check
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check_style.ps1
+
+      - name: Build (strict, warnings as errors)
+        shell: cmd
+        run: scripts\build.bat /strict
+
+      - name: Run tests
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1 -NoBuild -FuzzIterations 100
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmeta-x64
+          path: |
+            build\vmeta.exe
+            build\vmetagui.exe

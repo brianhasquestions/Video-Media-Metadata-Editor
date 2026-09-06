@@ -1,4 +1,5 @@
 #include "mp4.h"
+#include "image.h"
 
 #define MP4_BOX_HEADER_SIZE (8u)
 #define MP4_LARGE_HEADER_SIZE (16u)
@@ -6,6 +7,8 @@
 #define MP4_DETAIL_READ_MAX (512u)
 #define MP4_MOOV_LOAD_MAX (268435456u)
 #define MP4_META_CHILD_SKIP (12u)
+#define MP4_META_QT_CHILD_SKIP (8u)
+#define MP4_META_HDLR_PROBE_OFFSET (12u)
 #define MP4_HDLR_BOX_SIZE (33u)
 #define MP4_META_NEW_BOX_SIZE (45u)
 #define MP4_EMPTY_BOX_SIZE (8u)
@@ -24,9 +27,67 @@
 #define MP4_LANGUAGE_LETTER_BASE (0x60u)
 #define MP4_ANCESTOR_MAX (4u)
 #define MP4_SIZE_FIELD_MAX (0xFFFFFFFFull)
+#define MP4_PAIR_NUMBER_OFFSET (2u)
+#define MP4_PAIR_TOTAL_OFFSET (4u)
+#define MP4_TRKN_VALUE_SIZE (8u)
+#define MP4_DISK_VALUE_SIZE (6u)
+#define MP4_PAIR_VALUE_MIN (6u)
+#define MP4_COVER_FILE_MAX (33554432u)
+#define MP4_PADDING_RESERVE (1024u)
+#define MP4_QT_ATOM_PREFIX (0xA9u)
+#define MP4_QT_TEXT_HEADER_SIZE (4u)
+#define MP4_QT_TEXT_LANGUAGE_OFFSET (2u)
+#define MP4_3GP_TEXT_LANGUAGE_OFFSET (4u)
+#define MP4_YRRC_YEAR_OFFSET (4u)
+#define MP4_BOX_TYPE_OFFSET (4u)
+#define MP4_LARGE_SIZE_OFFSET (8u)
+#define MP4_FTYP_MIN_SIZE (8u)
+#define MP4_FTYP_MINOR_VERSION_OFFSET (4u)
+#define MP4_FTYP_BRANDS_OFFSET (8u)
+#define MP4_MVHD_V0_MIN_SIZE (24u)
+#define MP4_MVHD_V1_MIN_SIZE (32u)
+#define MP4_MVHD_V0_CREATED_OFFSET (4u)
+#define MP4_MVHD_V0_MODIFIED_OFFSET (8u)
+#define MP4_MVHD_V0_TIMESCALE_OFFSET (12u)
+#define MP4_MVHD_V0_DURATION_OFFSET (16u)
+#define MP4_MVHD_V1_CREATED_OFFSET (4u)
+#define MP4_MVHD_V1_MODIFIED_OFFSET (12u)
+#define MP4_MVHD_V1_TIMESCALE_OFFSET (20u)
+#define MP4_MVHD_V1_DURATION_OFFSET (24u)
+#define MP4_TKHD_V0_MIN_SIZE (32u)
+#define MP4_TKHD_V1_MIN_SIZE (36u)
+#define MP4_TKHD_V0_TRACK_ID_OFFSET (12u)
+#define MP4_TKHD_V0_DURATION_OFFSET (20u)
+#define MP4_TKHD_V1_TRACK_ID_OFFSET (20u)
+#define MP4_TKHD_V1_DURATION_OFFSET (28u)
+#define MP4_TKHD_WIDTH_FROM_END (8u)
+#define MP4_TKHD_HEIGHT_FROM_END (4u)
+#define MP4_MDHD_V0_MIN_SIZE (22u)
+#define MP4_MDHD_V1_MIN_SIZE (34u)
+#define MP4_MDHD_V0_TIMESCALE_OFFSET (12u)
+#define MP4_MDHD_V0_DURATION_OFFSET (16u)
+#define MP4_MDHD_V0_LANGUAGE_OFFSET (20u)
+#define MP4_MDHD_V1_TIMESCALE_OFFSET (20u)
+#define MP4_MDHD_V1_DURATION_OFFSET (24u)
+#define MP4_MDHD_V1_LANGUAGE_OFFSET (32u)
+#define MP4_HDLR_MIN_SIZE (12u)
+#define MP4_HDLR_TYPE_OFFSET (8u)
+#define MP4_HDLR_RESERVED_WORDS (2u)
+#define MP4_STSD_MIN_SIZE (16u)
+#define MP4_STSD_COUNT_OFFSET (4u)
+#define MP4_STSD_CODEC_OFFSET (12u)
+#define MP4_LANGUAGE_LETTER_COUNT (3u)
+#define MP4_INT_VALUE_MAX_BYTES (8u)
+#define MP4_UTF16_BOM_SIZE (2u)
+#define MP4_UTF16_CHAR_SIZE (2u)
+#define MP4_TABLE_COUNT_OFFSET (4u)
+#define MP4_TABLE_ENTRIES_OFFSET (8u)
+#define MP4_STCO_ENTRY_SIZE (4u)
+#define MP4_CO64_ENTRY_SIZE (8u)
+#define MP4_HANDLER_MDIR MAKE_FOURCC('m', 'd', 'i', 'r')
+#define MP4_HANDLER_APPL MAKE_FOURCC('a', 'p', 'p', 'l')
 
 #define MP4_TYPE_FTYP MAKE_FOURCC('f', 't', 'y', 'p')
-#define MP4_TYPE_STYP MAKE_FOURCC('s', 't', 'y', 'p')
 #define MP4_TYPE_MOOV MAKE_FOURCC('m', 'o', 'o', 'v')
 #define MP4_TYPE_MOOF MAKE_FOURCC('m', 'o', 'o', 'f')
 #define MP4_TYPE_MVEX MAKE_FOURCC('m', 'v', 'e', 'x')
@@ -42,7 +103,6 @@
 #define MP4_TYPE_ILST MAKE_FOURCC('i', 'l', 's', 't')
 #define MP4_TYPE_DATA MAKE_FOURCC('d', 'a', 't', 'a')
 #define MP4_TYPE_MDAT MAKE_FOURCC('m', 'd', 'a', 't')
-#define MP4_TYPE_COVR MAKE_FOURCC('c', 'o', 'v', 'r')
 #define MP4_TYPE_TRKN MAKE_FOURCC('t', 'r', 'k', 'n')
 #define MP4_TYPE_DISK MAKE_FOURCC('d', 'i', 's', 'k')
 #define MP4_TYPE_YRRC MAKE_FOURCC('y', 'r', 'r', 'c')
@@ -53,6 +113,13 @@
 #define MP4_UDTA_TEXT_HEADER_SIZE (6u)
 #define MP4_UTF16_BOM_HIGH (0xFEu)
 #define MP4_UTF16_BOM_LOW (0xFFu)
+
+typedef enum
+{
+    MP4_STRATEGY_TRUNCATE = 0,
+    MP4_STRATEGY_PAD,
+    MP4_STRATEGY_REWRITE
+} mp4_strategy_t;
 
 typedef struct
 {
@@ -87,21 +154,32 @@ typedef struct
 
 typedef struct
 {
-    uint64_t udta_offset;
-    uint64_t meta_offset;
-    uint64_t ilst_offset;
-} mp4_path_t;
-
-typedef struct
-{
     uint64_t offsets[MP4_ANCESTOR_MAX];
     uint32_t count;
 } mp4_ancestors_t;
 
 typedef struct
 {
+    uint64_t udta_offset;
+    uint64_t meta_offset;
+    uint64_t ilst_offset;
+    uint64_t top_meta_offset;
+    uint64_t meta_child_skip;
+    mp4_ancestors_t ancestors;
+    bool udta_found;
+    bool udta_in_path;
+    bool top_meta_found;
+    bool found;
+} mp4_path_t;
+
+typedef struct
+{
     uint64_t moov_offset;
     uint64_t moov_total;
+    uint64_t next_offset;
+    uint64_t next_total;
+    bool next_is_free;
+    bool moov_is_last;
     bool moov_found;
     bool fragmented;
     bool moov_unsupported;
@@ -114,6 +192,22 @@ typedef struct
     uint64_t boundary;
     bool ok;
 } mp4_patch_t;
+
+typedef struct
+{
+    mp4_strategy_t strategy;
+    uint64_t pad_size;
+    uint64_t region_total;
+    int64_t delta;
+} mp4_plan_t;
+
+typedef struct
+{
+    file_t * p_file;
+    const mp4_layout_t * p_layout;
+    const mp4_plan_t * p_plan;
+    byte_buffer_t * p_moov;
+} mp4_rewrite_t;
 
 typedef struct
 {
@@ -142,20 +236,23 @@ static const fourcc_name_t g_codec_names[] =
     { MAKE_FOURCC('a', 'c', '-', '3'), L"AC-3" },
     { MAKE_FOURCC('e', 'c', '-', '3'), L"E-AC-3" },
     { MAKE_FOURCC('O', 'p', 'u', 's'), L"Opus" },
+    { MAKE_FOURCC('a', 'l', 'a', 'c'), L"Apple Lossless" },
+    { MAKE_FOURCC('f', 'L', 'a', 'C'), L"FLAC" },
     { MAKE_FOURCC('m', 'p', '4', 'v'), L"MPEG-4 Visual" },
     { MAKE_FOURCC('t', 'x', '3', 'g'), L"Timed Text" },
 };
 
 static const fourcc_name_t g_ilst_extra_names[] =
 {
-    { MAKE_FOURCC(0xA9, 'w', 'r', 't'), L"composer" },
-    { MAKE_FOURCC(0xA9, 'l', 'y', 'r'), L"lyrics" },
-    { MAKE_FOURCC('a', 'A', 'R', 'T'), L"album artist" },
-    { MAKE_FOURCC('t', 'r', 'k', 'n'), L"track number" },
-    { MAKE_FOURCC('d', 'i', 's', 'k'), L"disc number" },
     { MAKE_FOURCC('l', 'd', 'e', 's'), L"long description" },
-    { MAKE_FOURCC('c', 'o', 'v', 'r'), L"cover art" },
     { MAKE_FOURCC('t', 'v', 's', 'h'), L"TV show" },
+    { MAKE_FOURCC('t', 'v', 'e', 'n'), L"TV episode id" },
+    { MAKE_FOURCC('s', 'o', 'n', 'm'), L"sort title" },
+    { MAKE_FOURCC('s', 'o', 'a', 'r'), L"sort artist" },
+    { MAKE_FOURCC('c', 'p', 'i', 'l'), L"compilation flag" },
+    { MAKE_FOURCC('t', 'm', 'p', 'o'), L"tempo" },
+    { MAKE_FOURCC('g', 'n', 'r', 'e'), L"genre (ID3 index)" },
+    { MAKE_FOURCC('-', '-', '-', '-'), L"freeform item" },
 };
 
 static const fourcc_name_t g_handler_names[] =
@@ -180,13 +277,8 @@ static const uint32_t g_udta_text_types[] =
 
 static const fourcc_name_t g_udta_text_names[] =
 {
-    { MAKE_FOURCC('t', 'i', 't', 'l'), L"title (3GP)" },
-    { MAKE_FOURCC('d', 's', 'c', 'p'), L"description (3GP)" },
     { MAKE_FOURCC('a', 'u', 't', 'h'), L"author (3GP)" },
     { MAKE_FOURCC('p', 'e', 'r', 'f'), L"performer (3GP)" },
-    { MAKE_FOURCC('a', 'l', 'b', 'm'), L"album (3GP)" },
-    { MAKE_FOURCC('c', 'p', 'r', 't'), L"copyright" },
-    { MAKE_FOURCC('g', 'n', 'r', 'e'), L"genre (3GP)" },
 };
 
 static const uint32_t g_detail_types[] =
@@ -237,20 +329,43 @@ cleanup:
 static bool mp4_is_container(uint32_t box_type)
 {
     bool container = false;
+
+    container = mp4_fourcc_in_list(g_container_types, (uint32_t)(sizeof(g_container_types) / sizeof(g_container_types[0])), box_type);
+
+    return container;
+}
+
+static bool mp4_is_qt_atom(uint32_t box_type)
+{
+    bool qt_atom = false;
+
+    qt_atom = (MP4_QT_ATOM_PREFIX == (box_type & BYTE_MASK));
+
+    return qt_atom;
+}
+
+static const meta_key_t * mp4_key_by_udta_atom(uint32_t box_type)
+{
+    const meta_key_t * p_key = NULL;
     uint32_t index = 0u;
 
-    for (index = 0u; index < (uint32_t)(sizeof(g_container_types) / sizeof(g_container_types[0])); index++)
+    if (true == mp4_is_qt_atom(box_type))
     {
-        if (box_type == g_container_types[index])
+        p_key = meta_key_by_mp4(box_type);
+        goto cleanup;
+    }
+    for (index = 0u; index < meta_key_count(); index++)
+    {
+        if ((0u != meta_key_at(index)->mp4_udta_atom) && (box_type == meta_key_at(index)->mp4_udta_atom))
         {
-            container = true;
+            p_key = meta_key_at(index);
             goto cleanup;
         }
     }
 
 cleanup:
 
-    return container;
+    return p_key;
 }
 
 static bool mp4_read_box_header(file_t * p_file, const box_range_t * p_range, box_info_t * p_box)
@@ -260,6 +375,7 @@ static bool mp4_read_box_header(file_t * p_file, const box_range_t * p_range, bo
     uint64_t available = 0u;
     uint32_t size32 = 0u;
     uint64_t total = 0u;
+    bool qt_meta = false;
 
     p_box->valid = false;
     p_box->offset = p_range->start;
@@ -273,13 +389,13 @@ static bool mp4_read_box_header(file_t * p_file, const box_range_t * p_range, bo
     {
         goto cleanup;
     }
-    header.size = (available < MP4_LARGE_HEADER_SIZE) ? available : MP4_LARGE_HEADER_SIZE;
+    header.size = (MP4_LARGE_HEADER_SIZE > available) ? available : MP4_LARGE_HEADER_SIZE;
     if (false == file_read_at(p_file, p_range->start, &header))
     {
         goto cleanup;
     }
     size32 = be_read_u32(header.p_data);
-    p_box->box_type = le_read_u32(&header.p_data[4]);
+    p_box->box_type = le_read_u32(&header.p_data[MP4_BOX_TYPE_OFFSET]);
     p_box->payload_offset = p_range->start + MP4_BOX_HEADER_SIZE;
     if (0u == size32)
     {
@@ -291,7 +407,7 @@ static bool mp4_read_box_header(file_t * p_file, const box_range_t * p_range, bo
         {
             goto cleanup;
         }
-        total = be_read_u64(&header.p_data[8]);
+        total = be_read_u64(&header.p_data[MP4_LARGE_SIZE_OFFSET]);
         p_box->payload_offset = p_range->start + MP4_LARGE_HEADER_SIZE;
         if (MP4_LARGE_HEADER_SIZE > total)
         {
@@ -313,7 +429,11 @@ static bool mp4_read_box_header(file_t * p_file, const box_range_t * p_range, bo
     p_box->end = p_range->start + total;
     if (MP4_TYPE_META == p_box->box_type)
     {
-        p_box->payload_offset += MP4_FULLBOX_HEADER_SIZE;
+        qt_meta = ((MP4_LARGE_HEADER_SIZE == header.size) && (MP4_TYPE_HDLR == le_read_u32(&header.p_data[MP4_META_HDLR_PROBE_OFFSET])));
+        if (false == qt_meta)
+        {
+            p_box->payload_offset += MP4_FULLBOX_HEADER_SIZE;
+        }
         if (p_box->payload_offset > p_box->end)
         {
             goto cleanup;
@@ -369,7 +489,7 @@ static void mp4_add_ftyp(doc_node_t * p_node, const byte_span_t * p_payload)
     str_builder_t builder = { 0 };
     uint64_t offset = 0u;
 
-    if (8u > p_payload->size)
+    if (MP4_FTYP_MIN_SIZE > p_payload->size)
     {
         return;
     }
@@ -377,12 +497,12 @@ static void mp4_add_ftyp(doc_node_t * p_node, const byte_span_t * p_payload)
     sb_fourcc(&builder, le_read_u32(p_payload->p_data));
     mp4_add_line(p_node, &builder);
     sb_text(&builder, L"minor version: ");
-    sb_u64(&builder, be_read_u32(&p_payload->p_data[4]));
+    sb_u64(&builder, be_read_u32(&p_payload->p_data[MP4_FTYP_MINOR_VERSION_OFFSET]));
     mp4_add_line(p_node, &builder);
     sb_text(&builder, L"compatible: ");
-    for (offset = 8u; (offset + 4u) <= p_payload->size; offset += 4u)
+    for (offset = MP4_FTYP_BRANDS_OFFSET; (offset + U32_SIZE) <= p_payload->size; offset += U32_SIZE)
     {
-        if (8u != offset)
+        if (MP4_FTYP_BRANDS_OFFSET != offset)
         {
             sb_text(&builder, L", ");
         }
@@ -400,28 +520,28 @@ static void mp4_add_mvhd(doc_node_t * p_node, const byte_span_t * p_payload)
     uint32_t timescale = 0u;
     uint64_t duration = 0u;
 
-    if (24u > p_payload->size)
+    if (MP4_MVHD_V0_MIN_SIZE > p_payload->size)
     {
         return;
     }
     version = p_payload->p_data[0];
     if (1u == version)
     {
-        if (32u > p_payload->size)
+        if (MP4_MVHD_V1_MIN_SIZE > p_payload->size)
         {
             return;
         }
-        created = be_read_u64(&p_payload->p_data[4]);
-        modified = be_read_u64(&p_payload->p_data[12]);
-        timescale = be_read_u32(&p_payload->p_data[20]);
-        duration = be_read_u64(&p_payload->p_data[24]);
+        created = be_read_u64(&p_payload->p_data[MP4_MVHD_V1_CREATED_OFFSET]);
+        modified = be_read_u64(&p_payload->p_data[MP4_MVHD_V1_MODIFIED_OFFSET]);
+        timescale = be_read_u32(&p_payload->p_data[MP4_MVHD_V1_TIMESCALE_OFFSET]);
+        duration = be_read_u64(&p_payload->p_data[MP4_MVHD_V1_DURATION_OFFSET]);
     }
     else
     {
-        created = be_read_u32(&p_payload->p_data[4]);
-        modified = be_read_u32(&p_payload->p_data[8]);
-        timescale = be_read_u32(&p_payload->p_data[12]);
-        duration = be_read_u32(&p_payload->p_data[16]);
+        created = be_read_u32(&p_payload->p_data[MP4_MVHD_V0_CREATED_OFFSET]);
+        modified = be_read_u32(&p_payload->p_data[MP4_MVHD_V0_MODIFIED_OFFSET]);
+        timescale = be_read_u32(&p_payload->p_data[MP4_MVHD_V0_TIMESCALE_OFFSET]);
+        duration = be_read_u32(&p_payload->p_data[MP4_MVHD_V0_DURATION_OFFSET]);
     }
     sb_text(&builder, L"timescale: ");
     sb_u64(&builder, timescale);
@@ -451,24 +571,24 @@ static void mp4_add_tkhd(doc_node_t * p_node, const byte_span_t * p_payload)
     uint32_t track_id = 0u;
     uint64_t duration = 0u;
 
-    if (32u > p_payload->size)
+    if (MP4_TKHD_V0_MIN_SIZE > p_payload->size)
     {
         return;
     }
     version = p_payload->p_data[0];
     if (1u == version)
     {
-        if (36u > p_payload->size)
+        if (MP4_TKHD_V1_MIN_SIZE > p_payload->size)
         {
             return;
         }
-        track_id = be_read_u32(&p_payload->p_data[20]);
-        duration = be_read_u64(&p_payload->p_data[28]);
+        track_id = be_read_u32(&p_payload->p_data[MP4_TKHD_V1_TRACK_ID_OFFSET]);
+        duration = be_read_u64(&p_payload->p_data[MP4_TKHD_V1_DURATION_OFFSET]);
     }
     else
     {
-        track_id = be_read_u32(&p_payload->p_data[12]);
-        duration = be_read_u32(&p_payload->p_data[20]);
+        track_id = be_read_u32(&p_payload->p_data[MP4_TKHD_V0_TRACK_ID_OFFSET]);
+        duration = be_read_u32(&p_payload->p_data[MP4_TKHD_V0_DURATION_OFFSET]);
     }
     sb_text(&builder, L"track id: ");
     sb_u64(&builder, track_id);
@@ -478,27 +598,22 @@ static void mp4_add_tkhd(doc_node_t * p_node, const byte_span_t * p_payload)
     sb_text(&builder, L" (movie timescale units)");
     mp4_add_line(p_node, &builder);
     sb_text(&builder, L"dimensions: ");
-    sb_u64(&builder, be_read_u32(&p_payload->p_data[p_payload->size - 8u]) >> MP4_FIXED_16_16_SHIFT);
+    sb_u64(&builder, be_read_u32(&p_payload->p_data[p_payload->size - MP4_TKHD_WIDTH_FROM_END]) >> MP4_FIXED_16_16_SHIFT);
     sb_text(&builder, L" x ");
-    sb_u64(&builder, be_read_u32(&p_payload->p_data[p_payload->size - 4u]) >> MP4_FIXED_16_16_SHIFT);
+    sb_u64(&builder, be_read_u32(&p_payload->p_data[p_payload->size - MP4_TKHD_HEIGHT_FROM_END]) >> MP4_FIXED_16_16_SHIFT);
     mp4_add_line(p_node, &builder);
 }
 
 static void mp4_sb_language(str_builder_t * p_builder, uint16_t packed_language)
 {
-    wchar_t * p_language_text = NULL;
+    uint32_t letter = 0u;
+    uint32_t shift = 0u;
 
-    p_language_text = (wchar_t *)mem_alloc(4u * sizeof(wchar_t));
-    if (NULL == p_language_text)
+    for (letter = 0u; letter < MP4_LANGUAGE_LETTER_COUNT; letter++)
     {
-        return;
+        shift = (MP4_LANGUAGE_LETTER_COUNT - 1u - letter) * MP4_LANGUAGE_LETTER_BITS;
+        sb_char(p_builder, (wchar_t)(((packed_language >> shift) & MP4_LANGUAGE_LETTER_MASK) + MP4_LANGUAGE_LETTER_BASE));
     }
-    p_language_text[0] = (wchar_t)(((packed_language >> (2u * MP4_LANGUAGE_LETTER_BITS)) & MP4_LANGUAGE_LETTER_MASK) + MP4_LANGUAGE_LETTER_BASE);
-    p_language_text[1] = (wchar_t)(((packed_language >> MP4_LANGUAGE_LETTER_BITS) & MP4_LANGUAGE_LETTER_MASK) + MP4_LANGUAGE_LETTER_BASE);
-    p_language_text[2] = (wchar_t)((packed_language & MP4_LANGUAGE_LETTER_MASK) + MP4_LANGUAGE_LETTER_BASE);
-    p_language_text[3] = L'\0';
-    sb_text(p_builder, p_language_text);
-    mem_free(p_language_text);
 }
 
 static void mp4_add_mdhd(doc_node_t * p_node, const byte_span_t * p_payload)
@@ -509,26 +624,26 @@ static void mp4_add_mdhd(doc_node_t * p_node, const byte_span_t * p_payload)
     uint64_t duration = 0u;
     uint16_t language = 0u;
 
-    if (22u > p_payload->size)
+    if (MP4_MDHD_V0_MIN_SIZE > p_payload->size)
     {
         return;
     }
     version = p_payload->p_data[0];
     if (1u == version)
     {
-        if (34u > p_payload->size)
+        if (MP4_MDHD_V1_MIN_SIZE > p_payload->size)
         {
             return;
         }
-        timescale = be_read_u32(&p_payload->p_data[20]);
-        duration = be_read_u64(&p_payload->p_data[24]);
-        language = be_read_u16(&p_payload->p_data[32]);
+        timescale = be_read_u32(&p_payload->p_data[MP4_MDHD_V1_TIMESCALE_OFFSET]);
+        duration = be_read_u64(&p_payload->p_data[MP4_MDHD_V1_DURATION_OFFSET]);
+        language = be_read_u16(&p_payload->p_data[MP4_MDHD_V1_LANGUAGE_OFFSET]);
     }
     else
     {
-        timescale = be_read_u32(&p_payload->p_data[12]);
-        duration = be_read_u32(&p_payload->p_data[16]);
-        language = be_read_u16(&p_payload->p_data[20]);
+        timescale = be_read_u32(&p_payload->p_data[MP4_MDHD_V0_TIMESCALE_OFFSET]);
+        duration = be_read_u32(&p_payload->p_data[MP4_MDHD_V0_DURATION_OFFSET]);
+        language = be_read_u16(&p_payload->p_data[MP4_MDHD_V0_LANGUAGE_OFFSET]);
     }
     sb_text(&builder, L"timescale: ");
     sb_u64(&builder, timescale);
@@ -554,11 +669,11 @@ static void mp4_add_hdlr(doc_node_t * p_node, const byte_span_t * p_payload)
     uint32_t handler = 0u;
     const wchar_t * p_handler_name = NULL;
 
-    if (12u > p_payload->size)
+    if (MP4_HDLR_MIN_SIZE > p_payload->size)
     {
         return;
     }
-    handler = le_read_u32(&p_payload->p_data[8]);
+    handler = le_read_u32(&p_payload->p_data[MP4_HDLR_TYPE_OFFSET]);
     p_handler_name = mp4_name_lookup(g_handler_names, (uint32_t)(sizeof(g_handler_names) / sizeof(g_handler_names[0])), handler);
     sb_text(&builder, L"handler: ");
     sb_fourcc(&builder, handler);
@@ -575,27 +690,19 @@ static void mp4_add_stsd(doc_node_t * p_node, const byte_span_t * p_payload)
 {
     str_builder_t builder = { 0 };
     uint32_t codec = 0u;
-    uint32_t index = 0u;
     const wchar_t * p_codec_name = NULL;
 
-    if (16u > p_payload->size)
+    if (MP4_STSD_MIN_SIZE > p_payload->size)
     {
         return;
     }
-    codec = le_read_u32(&p_payload->p_data[12]);
+    codec = le_read_u32(&p_payload->p_data[MP4_STSD_CODEC_OFFSET]);
     sb_text(&builder, L"entries: ");
-    sb_u64(&builder, be_read_u32(&p_payload->p_data[4]));
+    sb_u64(&builder, be_read_u32(&p_payload->p_data[MP4_STSD_COUNT_OFFSET]));
     mp4_add_line(p_node, &builder);
     sb_text(&builder, L"codec: ");
     sb_fourcc(&builder, codec);
-    for (index = 0u; index < (uint32_t)(sizeof(g_codec_names) / sizeof(g_codec_names[0])); index++)
-    {
-        if (codec == g_codec_names[index].fourcc)
-        {
-            p_codec_name = g_codec_names[index].p_name;
-            break;
-        }
-    }
+    p_codec_name = mp4_name_lookup(g_codec_names, (uint32_t)(sizeof(g_codec_names) / sizeof(g_codec_names[0])), codec);
     if (NULL != p_codec_name)
     {
         sb_text(&builder, L" (");
@@ -605,29 +712,46 @@ static void mp4_add_stsd(doc_node_t * p_node, const byte_span_t * p_payload)
     mp4_add_line(p_node, &builder);
 }
 
+static bool mp4_pair_from_value(const byte_span_t * p_value, meta_pair_t * p_pair)
+{
+    bool ok = false;
+
+    mem_zero(p_pair, sizeof(*p_pair));
+    if (MP4_PAIR_VALUE_MIN > p_value->size)
+    {
+        goto cleanup;
+    }
+    p_pair->number = be_read_u16(&p_value->p_data[MP4_PAIR_NUMBER_OFFSET]);
+    p_pair->total = be_read_u16(&p_value->p_data[MP4_PAIR_TOTAL_OFFSET]);
+    p_pair->has_total = (0u != p_pair->total);
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
 static bool mp4_sb_track_pair(const box_info_t * p_box, const byte_span_t * p_payload, str_builder_t * p_builder)
 {
     bool handled = false;
-    uint64_t value_size = 0u;
-    uint16_t item_number = 0u;
-    uint16_t item_total = 0u;
+    byte_span_t value = { 0 };
+    meta_pair_t pair = { 0 };
 
     if ((MP4_TYPE_TRKN != p_box->parent_type) && (MP4_TYPE_DISK != p_box->parent_type))
     {
         goto cleanup;
     }
-    value_size = p_payload->size - MP4_DATA_VALUE_OFFSET;
-    if (6u > value_size)
+    value.p_data = &p_payload->p_data[MP4_DATA_VALUE_OFFSET];
+    value.size = p_payload->size - MP4_DATA_VALUE_OFFSET;
+    if (false == mp4_pair_from_value(&value, &pair))
     {
         goto cleanup;
     }
-    item_number = be_read_u16(&p_payload->p_data[MP4_DATA_VALUE_OFFSET + 2u]);
-    item_total = be_read_u16(&p_payload->p_data[MP4_DATA_VALUE_OFFSET + 4u]);
-    sb_u64(p_builder, item_number);
-    if (0u != item_total)
+    sb_u64(p_builder, pair.number);
+    if (true == pair.has_total)
     {
         sb_text(p_builder, L" of ");
-        sb_u64(p_builder, item_total);
+        sb_u64(p_builder, pair.total);
     }
     handled = true;
 
@@ -668,28 +792,28 @@ static void mp4_add_data_value(const box_info_t * p_box, doc_node_t * p_node, co
     }
     else if ((MP4_DATA_TYPE_INT_SIGNED == value_type) || (MP4_DATA_TYPE_INT_UNSIGNED == value_type))
     {
-        for (index = 0u; (index < value_size) && (index < 8u); index++)
+        for (index = 0u; (index < value_size) && (index < MP4_INT_VALUE_MAX_BYTES); index++)
         {
-            number = (number << 8) | p_payload->p_data[MP4_DATA_VALUE_OFFSET + index];
+            number = (number << BITS_PER_BYTE) | p_payload->p_data[MP4_DATA_VALUE_OFFSET + index];
         }
         sb_u64(&builder, number);
     }
     else if (MP4_DATA_TYPE_JPEG == value_type)
     {
         sb_text(&builder, L"(JPEG artwork, ");
-        sb_u64(&builder, value_size);
+        sb_u64(&builder, p_box->end - p_box->payload_offset - MP4_DATA_VALUE_OFFSET);
         sb_text(&builder, L" bytes)");
     }
     else if (MP4_DATA_TYPE_PNG == value_type)
     {
         sb_text(&builder, L"(PNG artwork, ");
-        sb_u64(&builder, value_size);
+        sb_u64(&builder, p_box->end - p_box->payload_offset - MP4_DATA_VALUE_OFFSET);
         sb_text(&builder, L" bytes)");
     }
     else
     {
         sb_text(&builder, L"(binary, ");
-        sb_u64(&builder, value_size);
+        sb_u64(&builder, p_box->end - p_box->payload_offset - MP4_DATA_VALUE_OFFSET);
         sb_text(&builder, L" bytes)");
     }
     mp4_add_line(p_node, &builder);
@@ -708,20 +832,20 @@ static void mp4_sb_text_auto(str_builder_t * p_builder, const byte_span_t * p_te
     {
         trimmed.size--;
     }
-    if (2u > trimmed.size)
+    if (MP4_UTF16_BOM_SIZE > trimmed.size)
     {
-        sb_utf8_span(p_builder, &trimmed);
+        sb_text_span_auto(p_builder, &trimmed);
 
         return;
     }
     big_endian = ((MP4_UTF16_BOM_HIGH == trimmed.p_data[0]) && (MP4_UTF16_BOM_LOW == trimmed.p_data[1]));
     if ((false == big_endian) && ((MP4_UTF16_BOM_LOW != trimmed.p_data[0]) || (MP4_UTF16_BOM_HIGH != trimmed.p_data[1])))
     {
-        sb_utf8_span(p_builder, &trimmed);
+        sb_text_span_auto(p_builder, &trimmed);
 
         return;
     }
-    char_count = (trimmed.size - 2u) / 2u;
+    char_count = (trimmed.size - MP4_UTF16_BOM_SIZE) / MP4_UTF16_CHAR_SIZE;
     p_wide = (wchar_t *)mem_alloc((char_count + 1u) * sizeof(wchar_t));
     if (NULL == p_wide)
     {
@@ -731,11 +855,11 @@ static void mp4_sb_text_auto(str_builder_t * p_builder, const byte_span_t * p_te
     {
         if (true == big_endian)
         {
-            p_wide[index] = (wchar_t)be_read_u16(&trimmed.p_data[2u + (2u * index)]);
+            p_wide[index] = (wchar_t)be_read_u16(&trimmed.p_data[MP4_UTF16_BOM_SIZE + (MP4_UTF16_CHAR_SIZE * index)]);
         }
         else
         {
-            p_wide[index] = (wchar_t)le_read_u16(&trimmed.p_data[2u + (2u * index)]);
+            p_wide[index] = (wchar_t)le_read_u16(&trimmed.p_data[MP4_UTF16_BOM_SIZE + (MP4_UTF16_CHAR_SIZE * index)]);
         }
     }
     p_wide[char_count] = L'\0';
@@ -743,22 +867,63 @@ static void mp4_sb_text_auto(str_builder_t * p_builder, const byte_span_t * p_te
     mem_free(p_wide);
 }
 
+static bool mp4_udta_text_is_qt(const byte_span_t * p_payload)
+{
+    bool qt_style = false;
+
+    if (MP4_QT_TEXT_HEADER_SIZE > p_payload->size)
+    {
+        goto cleanup;
+    }
+    qt_style = ((uint64_t)be_read_u16(p_payload->p_data) + MP4_QT_TEXT_HEADER_SIZE == p_payload->size);
+
+cleanup:
+
+    return qt_style;
+}
+
+static bool mp4_sb_udta_text(str_builder_t * p_builder, const byte_span_t * p_payload)
+{
+    bool ok = false;
+    byte_span_t text = { 0 };
+
+    if (true == mp4_udta_text_is_qt(p_payload))
+    {
+        text.p_data = &p_payload->p_data[MP4_QT_TEXT_HEADER_SIZE];
+        text.size = p_payload->size - MP4_QT_TEXT_HEADER_SIZE;
+        ok = sb_text_span_auto(p_builder, &text);
+        goto cleanup;
+    }
+    if (MP4_UDTA_TEXT_HEADER_SIZE > p_payload->size)
+    {
+        goto cleanup;
+    }
+    text.p_data = &p_payload->p_data[MP4_UDTA_TEXT_HEADER_SIZE];
+    text.size = p_payload->size - MP4_UDTA_TEXT_HEADER_SIZE;
+    mp4_sb_text_auto(p_builder, &text);
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
 static void mp4_add_udta_text(doc_node_t * p_node, const byte_span_t * p_payload)
 {
     str_builder_t builder = { 0 };
-    byte_span_t text = { 0 };
+    bool qt_style = false;
 
-    if (MP4_UDTA_TEXT_HEADER_SIZE > p_payload->size)
+    qt_style = mp4_udta_text_is_qt(p_payload);
+    if ((false == qt_style) && (MP4_UDTA_TEXT_HEADER_SIZE > p_payload->size))
     {
         return;
     }
     sb_text(&builder, L"language: ");
-    mp4_sb_language(&builder, be_read_u16(&p_payload->p_data[4]));
+    mp4_sb_language(&builder, be_read_u16(&p_payload->p_data[(true == qt_style) ? MP4_QT_TEXT_LANGUAGE_OFFSET : MP4_3GP_TEXT_LANGUAGE_OFFSET]));
+    sb_text(&builder, (true == qt_style) ? L" (QuickTime text atom)" : L" (3GP text box)");
     mp4_add_line(p_node, &builder);
     sb_text(&builder, L"text: \"");
-    text.p_data = &p_payload->p_data[MP4_UDTA_TEXT_HEADER_SIZE];
-    text.size = p_payload->size - MP4_UDTA_TEXT_HEADER_SIZE;
-    mp4_sb_text_auto(&builder, &text);
+    mp4_sb_udta_text(&builder, p_payload);
     sb_text(&builder, L"\"");
     mp4_add_line(p_node, &builder);
 }
@@ -772,7 +937,7 @@ static void mp4_add_yrrc(doc_node_t * p_node, const byte_span_t * p_payload)
         return;
     }
     sb_text(&builder, L"recording year: ");
-    sb_u64(&builder, be_read_u16(&p_payload->p_data[4]));
+    sb_u64(&builder, be_read_u16(&p_payload->p_data[MP4_YRRC_YEAR_OFFSET]));
     mp4_add_line(p_node, &builder);
 }
 
@@ -838,6 +1003,11 @@ static bool mp4_is_udta_text_box(const box_info_t * p_box)
     {
         goto cleanup;
     }
+    if (true == mp4_is_qt_atom(p_box->box_type))
+    {
+        match = true;
+        goto cleanup;
+    }
     match = mp4_fourcc_in_list(g_udta_text_types, (uint32_t)(sizeof(g_udta_text_types) / sizeof(g_udta_text_types[0])), p_box->box_type);
 
 cleanup:
@@ -848,8 +1018,17 @@ cleanup:
 static const wchar_t * mp4_udta_text_name(uint32_t box_type)
 {
     const wchar_t * p_name = NULL;
+    const meta_key_t * p_key = NULL;
 
+    p_key = mp4_key_by_udta_atom(box_type);
+    if (NULL != p_key)
+    {
+        p_name = p_key->p_name;
+        goto cleanup;
+    }
     p_name = mp4_name_lookup(g_udta_text_names, (uint32_t)(sizeof(g_udta_text_names) / sizeof(g_udta_text_names[0])), box_type);
+
+cleanup:
 
     return p_name;
 }
@@ -1028,31 +1207,13 @@ cleanup:
     return ok;
 }
 
-bool mp4_view(file_t * p_file)
-{
-    bool ok = false;
-    doc_node_t * p_root = NULL;
-
-    p_root = doc_node_create(L"Box tree (ISO Base Media):");
-    if (NULL == p_root)
-    {
-        goto cleanup;
-    }
-    ok = mp4_build_tree(p_file, p_root);
-    doc_print(p_root);
-
-cleanup:
-    doc_free(p_root);
-
-    return ok;
-}
-
 static bool mp4_scan_layout(file_t * p_file, mp4_layout_t * p_layout)
 {
     bool ok = false;
     uint64_t offset = 0u;
     box_range_t cursor = { 0 };
     box_info_t box = { 0 };
+    bool previous_was_moov = false;
 
     mem_zero(p_layout, sizeof(*p_layout));
     while ((offset + MP4_BOX_HEADER_SIZE) <= p_file->size)
@@ -1064,11 +1225,20 @@ static bool mp4_scan_layout(file_t * p_file, mp4_layout_t * p_layout)
         {
             goto cleanup;
         }
-        if (MP4_TYPE_MOOV == box.box_type)
+        if (true == previous_was_moov)
+        {
+            p_layout->next_offset = box.offset;
+            p_layout->next_total = box.end - box.offset;
+            p_layout->next_is_free = ((MP4_TYPE_FREE == box.box_type) || (MP4_TYPE_SKIP == box.box_type));
+            previous_was_moov = false;
+        }
+        if ((MP4_TYPE_MOOV == box.box_type) && (false == p_layout->moov_found))
         {
             p_layout->moov_found = true;
             p_layout->moov_offset = box.offset;
             p_layout->moov_total = box.end - box.offset;
+            p_layout->moov_is_last = (box.end == p_file->size);
+            previous_was_moov = true;
             if ((box.offset + MP4_BOX_HEADER_SIZE) != box.payload_offset)
             {
                 p_layout->moov_unsupported = true;
@@ -1101,7 +1271,7 @@ static bool mp4_buffer_find(const byte_buffer_t * p_moov, const box_find_t * p_f
     while ((offset + MP4_BOX_HEADER_SIZE) <= p_find->end)
     {
         size32 = be_read_u32(&p_moov->p_data[offset]);
-        box_type = le_read_u32(&p_moov->p_data[offset + 4u]);
+        box_type = le_read_u32(&p_moov->p_data[offset + MP4_BOX_TYPE_OFFSET]);
         if (MP4_BOX_HEADER_SIZE > size32)
         {
             goto cleanup;
@@ -1160,7 +1330,7 @@ static bool mp4_insert_empty_box(byte_buffer_t * p_moov, uint64_t offset, uint32
         goto cleanup;
     }
     be_write_u32(p_bytes, MP4_EMPTY_BOX_SIZE);
-    le_write_u32(&p_bytes[4], box_type);
+    le_write_u32(&p_bytes[MP4_BOX_TYPE_OFFSET], box_type);
     splice.offset = offset;
     splice.remove_size = 0u;
     splice.p_insert_data = p_bytes;
@@ -1173,31 +1343,18 @@ cleanup:
     return ok;
 }
 
-static bool mp4_insert_meta_box(byte_buffer_t * p_moov, uint64_t offset)
+static bool mp4_append_u32(byte_buffer_t * p_out, uint32_t value)
 {
     bool ok = false;
     uint8_t * p_bytes = NULL;
-    buffer_splice_t splice = { 0 };
 
-    p_bytes = (uint8_t *)mem_alloc(MP4_META_NEW_BOX_SIZE);
+    p_bytes = (uint8_t *)mem_alloc(U32_SIZE);
     if (NULL == p_bytes)
     {
         goto cleanup;
     }
-    be_write_u32(p_bytes, MP4_META_NEW_BOX_SIZE);
-    le_write_u32(&p_bytes[4], MP4_TYPE_META);
-    be_write_u32(&p_bytes[8], 0u);
-    be_write_u32(&p_bytes[12], MP4_HDLR_BOX_SIZE);
-    le_write_u32(&p_bytes[16], MP4_TYPE_HDLR);
-    be_write_u32(&p_bytes[20], 0u);
-    be_write_u32(&p_bytes[24], 0u);
-    le_write_u32(&p_bytes[28], MAKE_FOURCC('m', 'd', 'i', 'r'));
-    le_write_u32(&p_bytes[32], MAKE_FOURCC('a', 'p', 'p', 'l'));
-    splice.offset = offset;
-    splice.remove_size = 0u;
-    splice.p_insert_data = p_bytes;
-    splice.insert_size = MP4_META_NEW_BOX_SIZE;
-    ok = buf_splice(p_moov, &splice);
+    be_write_u32(p_bytes, value);
+    ok = buf_append(p_out, p_bytes, U32_SIZE);
 
 cleanup:
     mem_free(p_bytes);
@@ -1205,7 +1362,234 @@ cleanup:
     return ok;
 }
 
-static bool mp4_ensure_path(byte_buffer_t * p_moov, mp4_path_t * p_path)
+static bool mp4_append_fourcc(byte_buffer_t * p_out, uint32_t fourcc)
+{
+    bool ok = false;
+    uint8_t * p_bytes = NULL;
+
+    p_bytes = (uint8_t *)mem_alloc(U32_SIZE);
+    if (NULL == p_bytes)
+    {
+        goto cleanup;
+    }
+    le_write_u32(p_bytes, fourcc);
+    ok = buf_append(p_out, p_bytes, U32_SIZE);
+
+cleanup:
+    mem_free(p_bytes);
+
+    return ok;
+}
+
+static bool mp4_build_meta_box(byte_buffer_t * p_out)
+{
+    bool ok = false;
+    uint32_t index = 0u;
+    const uint8_t name_terminator = 0u;
+
+    ok = mp4_append_u32(p_out, MP4_META_NEW_BOX_SIZE);
+    ok = ok && mp4_append_fourcc(p_out, MP4_TYPE_META);
+    ok = ok && mp4_append_u32(p_out, 0u);
+    ok = ok && mp4_append_u32(p_out, MP4_HDLR_BOX_SIZE);
+    ok = ok && mp4_append_fourcc(p_out, MP4_TYPE_HDLR);
+    ok = ok && mp4_append_u32(p_out, 0u);
+    ok = ok && mp4_append_u32(p_out, 0u);
+    ok = ok && mp4_append_fourcc(p_out, MP4_HANDLER_MDIR);
+    ok = ok && mp4_append_fourcc(p_out, MP4_HANDLER_APPL);
+    for (index = 0u; (true == ok) && (index < MP4_HDLR_RESERVED_WORDS); index++)
+    {
+        ok = mp4_append_u32(p_out, 0u);
+    }
+    ok = ok && buf_append(p_out, &name_terminator, sizeof(name_terminator));
+    ok = ok && (MP4_META_NEW_BOX_SIZE == p_out->size);
+
+    return ok;
+}
+
+static bool mp4_insert_meta_box(byte_buffer_t * p_moov, uint64_t offset)
+{
+    bool ok = false;
+    byte_buffer_t bytes = { 0 };
+    buffer_splice_t splice = { 0 };
+
+    if (false == buf_init(&bytes, MP4_META_NEW_BOX_SIZE))
+    {
+        goto cleanup;
+    }
+    if (false == mp4_build_meta_box(&bytes))
+    {
+        goto cleanup;
+    }
+    splice.offset = offset;
+    splice.remove_size = 0u;
+    splice.p_insert_data = bytes.p_data;
+    splice.insert_size = bytes.size;
+    ok = buf_splice(p_moov, &splice);
+
+cleanup:
+    buf_free(&bytes);
+
+    return ok;
+}
+
+static void mp4_ancestors_push(mp4_ancestors_t * p_list, uint64_t offset)
+{
+    if (MP4_ANCESTOR_MAX > p_list->count)
+    {
+        p_list->offsets[p_list->count] = offset;
+        p_list->count++;
+    }
+}
+
+static uint64_t mp4_meta_child_skip(const byte_buffer_t * p_moov, uint64_t meta_offset)
+{
+    uint64_t skip = MP4_META_CHILD_SKIP;
+
+    if (((meta_offset + MP4_LARGE_HEADER_SIZE) <= p_moov->size) && (MP4_TYPE_HDLR == le_read_u32(&p_moov->p_data[meta_offset + MP4_META_HDLR_PROBE_OFFSET])))
+    {
+        skip = MP4_META_QT_CHILD_SKIP;
+    }
+
+    return skip;
+}
+
+static bool mp4_find_ilst_in_meta(const byte_buffer_t * p_moov, mp4_path_t * p_path)
+{
+    bool ok = false;
+    box_find_t find = { 0 };
+    box_ref_t ref = { 0 };
+
+    p_path->meta_child_skip = mp4_meta_child_skip(p_moov, p_path->meta_offset);
+    find.start = p_path->meta_offset + p_path->meta_child_skip;
+    find.end = p_path->meta_offset + be_read_u32(&p_moov->p_data[p_path->meta_offset]);
+    find.fourcc = MP4_TYPE_ILST;
+    if (false == mp4_buffer_find(p_moov, &find, &ref))
+    {
+        goto cleanup;
+    }
+    if (true == ref.found)
+    {
+        p_path->ilst_offset = ref.offset;
+        p_path->found = true;
+    }
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static void mp4_path_set_ancestors(mp4_path_t * p_path)
+{
+    p_path->ancestors.count = 0u;
+    mp4_ancestors_push(&p_path->ancestors, 0u);
+    if (true == p_path->udta_in_path)
+    {
+        mp4_ancestors_push(&p_path->ancestors, p_path->udta_offset);
+    }
+    mp4_ancestors_push(&p_path->ancestors, p_path->meta_offset);
+    mp4_ancestors_push(&p_path->ancestors, p_path->ilst_offset);
+}
+
+static bool mp4_locate_ilst(const byte_buffer_t * p_moov, mp4_path_t * p_path)
+{
+    bool ok = false;
+    box_find_t find = { 0 };
+    box_ref_t udta_ref = { 0 };
+    box_ref_t meta_ref = { 0 };
+
+    mem_zero(p_path, sizeof(*p_path));
+    find.start = MP4_BOX_HEADER_SIZE;
+    find.end = p_moov->size;
+    find.fourcc = MP4_TYPE_UDTA;
+    if (false == mp4_buffer_find(p_moov, &find, &udta_ref))
+    {
+        goto cleanup;
+    }
+    if (true == udta_ref.found)
+    {
+        p_path->udta_found = true;
+        p_path->udta_offset = udta_ref.offset;
+        find.start = udta_ref.offset + MP4_BOX_HEADER_SIZE;
+        find.end = udta_ref.offset + udta_ref.size;
+        find.fourcc = MP4_TYPE_META;
+        if (false == mp4_buffer_find(p_moov, &find, &meta_ref))
+        {
+            goto cleanup;
+        }
+        if (true == meta_ref.found)
+        {
+            p_path->meta_offset = meta_ref.offset;
+            p_path->udta_in_path = true;
+            if (false == mp4_find_ilst_in_meta(p_moov, p_path))
+            {
+                goto cleanup;
+            }
+        }
+    }
+    find.start = MP4_BOX_HEADER_SIZE;
+    find.end = p_moov->size;
+    find.fourcc = MP4_TYPE_META;
+    if (false == mp4_buffer_find(p_moov, &find, &meta_ref))
+    {
+        goto cleanup;
+    }
+    if (true == meta_ref.found)
+    {
+        p_path->top_meta_found = true;
+        p_path->top_meta_offset = meta_ref.offset;
+    }
+    if ((false == p_path->found) && (true == p_path->top_meta_found))
+    {
+        p_path->meta_offset = p_path->top_meta_offset;
+        p_path->udta_in_path = false;
+        if (false == mp4_find_ilst_in_meta(p_moov, p_path))
+        {
+            goto cleanup;
+        }
+    }
+    if (true == p_path->found)
+    {
+        mp4_path_set_ancestors(p_path);
+    }
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static bool mp4_create_ilst_in_top_meta(byte_buffer_t * p_moov, mp4_path_t * p_path)
+{
+    bool ok = false;
+    mp4_ancestors_t ancestors = { 0 };
+    uint64_t parent_end = 0u;
+
+    p_path->udta_in_path = false;
+    p_path->meta_offset = p_path->top_meta_offset;
+    p_path->meta_child_skip = mp4_meta_child_skip(p_moov, p_path->meta_offset);
+    mp4_ancestors_push(&ancestors, 0u);
+    mp4_ancestors_push(&ancestors, p_path->meta_offset);
+    parent_end = p_path->meta_offset + be_read_u32(&p_moov->p_data[p_path->meta_offset]);
+    p_path->ilst_offset = parent_end;
+    if (false == mp4_insert_empty_box(p_moov, parent_end, MP4_TYPE_ILST))
+    {
+        goto cleanup;
+    }
+    if (false == mp4_bump_sizes(p_moov, &ancestors, MP4_EMPTY_BOX_SIZE))
+    {
+        goto cleanup;
+    }
+    p_path->found = true;
+    mp4_path_set_ancestors(p_path);
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static bool mp4_create_path(byte_buffer_t * p_moov, mp4_path_t * p_path)
 {
     bool ok = false;
     box_find_t find = { 0 };
@@ -1213,6 +1597,11 @@ static bool mp4_ensure_path(byte_buffer_t * p_moov, mp4_path_t * p_path)
     mp4_ancestors_t ancestors = { 0 };
     uint64_t parent_end = 0u;
 
+    if ((false == p_path->udta_found) && (true == p_path->top_meta_found))
+    {
+        ok = mp4_create_ilst_in_top_meta(p_moov, p_path);
+        goto cleanup;
+    }
     find.start = MP4_BOX_HEADER_SIZE;
     find.end = p_moov->size;
     find.fourcc = MP4_TYPE_UDTA;
@@ -1220,10 +1609,9 @@ static bool mp4_ensure_path(byte_buffer_t * p_moov, mp4_path_t * p_path)
     {
         goto cleanup;
     }
+    mp4_ancestors_push(&ancestors, 0u);
     if (false == ref.found)
     {
-        ancestors.offsets[0] = 0u;
-        ancestors.count = 1u;
         p_path->udta_offset = p_moov->size;
         if (false == mp4_insert_empty_box(p_moov, p_moov->size, MP4_TYPE_UDTA))
         {
@@ -1238,6 +1626,9 @@ static bool mp4_ensure_path(byte_buffer_t * p_moov, mp4_path_t * p_path)
     {
         p_path->udta_offset = ref.offset;
     }
+    p_path->udta_found = true;
+    p_path->udta_in_path = true;
+    mp4_ancestors_push(&ancestors, p_path->udta_offset);
     parent_end = p_path->udta_offset + be_read_u32(&p_moov->p_data[p_path->udta_offset]);
     find.start = p_path->udta_offset + MP4_BOX_HEADER_SIZE;
     find.end = parent_end;
@@ -1248,9 +1639,6 @@ static bool mp4_ensure_path(byte_buffer_t * p_moov, mp4_path_t * p_path)
     }
     if (false == ref.found)
     {
-        ancestors.offsets[0] = 0u;
-        ancestors.offsets[1] = p_path->udta_offset;
-        ancestors.count = 2u;
         p_path->meta_offset = parent_end;
         if (false == mp4_insert_meta_box(p_moov, parent_end))
         {
@@ -1265,34 +1653,198 @@ static bool mp4_ensure_path(byte_buffer_t * p_moov, mp4_path_t * p_path)
     {
         p_path->meta_offset = ref.offset;
     }
+    p_path->meta_child_skip = mp4_meta_child_skip(p_moov, p_path->meta_offset);
+    mp4_ancestors_push(&ancestors, p_path->meta_offset);
     parent_end = p_path->meta_offset + be_read_u32(&p_moov->p_data[p_path->meta_offset]);
-    find.start = p_path->meta_offset + MP4_META_CHILD_SKIP;
-    find.end = parent_end;
-    find.fourcc = MP4_TYPE_ILST;
-    if (false == mp4_buffer_find(p_moov, &find, &ref))
+    p_path->ilst_offset = parent_end;
+    if (false == mp4_insert_empty_box(p_moov, parent_end, MP4_TYPE_ILST))
     {
         goto cleanup;
     }
-    if (false == ref.found)
+    if (false == mp4_bump_sizes(p_moov, &ancestors, MP4_EMPTY_BOX_SIZE))
     {
-        ancestors.offsets[0] = 0u;
-        ancestors.offsets[1] = p_path->udta_offset;
-        ancestors.offsets[2] = p_path->meta_offset;
-        ancestors.count = 3u;
-        p_path->ilst_offset = parent_end;
-        if (false == mp4_insert_empty_box(p_moov, parent_end, MP4_TYPE_ILST))
+        goto cleanup;
+    }
+    p_path->found = true;
+    mp4_path_set_ancestors(p_path);
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static bool mp4_ensure_path(byte_buffer_t * p_moov, mp4_path_t * p_path)
+{
+    bool ok = false;
+
+    if (false == mp4_locate_ilst(p_moov, p_path))
+    {
+        goto cleanup;
+    }
+    if (true == p_path->found)
+    {
+        ok = true;
+        goto cleanup;
+    }
+    ok = mp4_create_path(p_moov, p_path);
+
+cleanup:
+
+    return ok;
+}
+
+static bool mp4_request_touches_udta_atom(const edit_request_t * p_request, uint32_t box_type)
+{
+    bool touches = false;
+    uint32_t index = 0u;
+    const meta_key_t * p_key = NULL;
+
+    for (index = 0u; index < p_request->count; index++)
+    {
+        p_key = p_request->p_items[index].p_key;
+        if ((true == mp4_is_qt_atom(box_type)) && (box_type == p_key->mp4_atom))
         {
+            touches = true;
             goto cleanup;
         }
-        if (false == mp4_bump_sizes(p_moov, &ancestors, MP4_EMPTY_BOX_SIZE))
+        if ((0u != p_key->mp4_udta_atom) && (box_type == p_key->mp4_udta_atom))
         {
+            touches = true;
             goto cleanup;
         }
     }
-    else
+
+cleanup:
+
+    return touches;
+}
+
+static bool mp4_remove_udta_text(byte_buffer_t * p_moov, const edit_request_t * p_request)
+{
+    bool ok = false;
+    box_find_t find = { 0 };
+    box_ref_t udta_ref = { 0 };
+    mp4_ancestors_t ancestors = { 0 };
+    buffer_splice_t splice = { 0 };
+    uint64_t offset = 0u;
+    uint64_t udta_end = 0u;
+    uint32_t size32 = 0u;
+    uint32_t box_type = 0u;
+
+    find.start = MP4_BOX_HEADER_SIZE;
+    find.end = p_moov->size;
+    find.fourcc = MP4_TYPE_UDTA;
+    if (false == mp4_buffer_find(p_moov, &find, &udta_ref))
     {
-        p_path->ilst_offset = ref.offset;
+        goto cleanup;
     }
+    if (false == udta_ref.found)
+    {
+        ok = true;
+        goto cleanup;
+    }
+    mp4_ancestors_push(&ancestors, 0u);
+    mp4_ancestors_push(&ancestors, udta_ref.offset);
+    offset = udta_ref.offset + MP4_BOX_HEADER_SIZE;
+    udta_end = udta_ref.offset + udta_ref.size;
+    while ((offset + MP4_BOX_HEADER_SIZE) <= udta_end)
+    {
+        size32 = be_read_u32(&p_moov->p_data[offset]);
+        box_type = le_read_u32(&p_moov->p_data[offset + MP4_BOX_TYPE_OFFSET]);
+        if ((MP4_BOX_HEADER_SIZE > size32) || ((offset + size32) > udta_end))
+        {
+            goto cleanup;
+        }
+        if (true == mp4_request_touches_udta_atom(p_request, box_type))
+        {
+            splice.offset = offset;
+            splice.remove_size = size32;
+            splice.p_insert_data = NULL;
+            splice.insert_size = 0u;
+            if (false == buf_splice(p_moov, &splice))
+            {
+                goto cleanup;
+            }
+            if (false == mp4_bump_sizes(p_moov, &ancestors, -(int64_t)size32))
+            {
+                goto cleanup;
+            }
+            udta_end -= size32;
+            continue;
+        }
+        offset += size32;
+    }
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static bool mp4_image_data_type(const byte_span_t * p_image, uint32_t * p_type)
+{
+    bool ok = false;
+    image_info_t info = { 0 };
+
+    if (false == image_probe(p_image, &info))
+    {
+        goto cleanup;
+    }
+    *p_type = (IMAGE_KIND_PNG == info.kind) ? MP4_DATA_TYPE_PNG : MP4_DATA_TYPE_JPEG;
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static bool mp4_item_value_bytes(const edit_item_t * p_item, byte_span_t * p_value, uint32_t * p_type)
+{
+    bool ok = false;
+    meta_pair_t pair = { 0 };
+    uint64_t value_size = 0u;
+
+    p_value->p_data = NULL;
+    p_value->size = 0u;
+    if (META_KIND_PAIR == p_item->p_key->kind)
+    {
+        if (false == meta_pair_parse(p_item->p_value, &pair))
+        {
+            goto cleanup;
+        }
+        value_size = (MP4_TYPE_DISK == p_item->p_key->mp4_atom) ? MP4_DISK_VALUE_SIZE : MP4_TRKN_VALUE_SIZE;
+        if (false == span_alloc(p_value, value_size))
+        {
+            goto cleanup;
+        }
+        be_write_u16(&p_value->p_data[MP4_PAIR_NUMBER_OFFSET], (uint16_t)pair.number);
+        be_write_u16(&p_value->p_data[MP4_PAIR_TOTAL_OFFSET], (uint16_t)pair.total);
+        *p_type = MP4_DATA_TYPE_BINARY;
+        ok = true;
+        goto cleanup;
+    }
+    if (META_KIND_IMAGE == p_item->p_key->kind)
+    {
+        if (false == file_read_whole(p_item->p_value, MP4_COVER_FILE_MAX, p_value))
+        {
+            con_write_line(L"Error: could not read the cover image file (it must exist and be at most 32 MB).");
+            goto cleanup;
+        }
+        if (false == mp4_image_data_type(p_value, p_type))
+        {
+            con_write_line(L"Error: the cover image must be a JPEG or PNG file.");
+            span_free(p_value);
+            goto cleanup;
+        }
+        ok = true;
+        goto cleanup;
+    }
+    if (false == wide_to_utf8(p_item->p_value, p_value))
+    {
+        goto cleanup;
+    }
+    *p_type = MP4_DATA_TYPE_UTF8;
     ok = true;
 
 cleanup:
@@ -1303,43 +1855,29 @@ cleanup:
 static bool mp4_build_item_bytes(const edit_item_t * p_item, byte_buffer_t * p_out)
 {
     bool ok = false;
-    byte_span_t utf8_value = { 0 };
-    uint8_t * p_header = NULL;
+    byte_span_t value = { 0 };
     uint64_t item_total = 0u;
+    uint32_t data_type = 0u;
 
-    if (false == wide_to_utf8(p_item->p_value, &utf8_value))
+    if (false == mp4_item_value_bytes(p_item, &value, &data_type))
     {
         goto cleanup;
     }
-    item_total = MP4_ILST_ITEM_OVERHEAD + utf8_value.size;
+    item_total = MP4_ILST_ITEM_OVERHEAD + value.size;
     if (MP4_SIZE_FIELD_MAX < item_total)
     {
         goto cleanup;
     }
-    p_header = (uint8_t *)mem_alloc(MP4_ILST_ITEM_OVERHEAD);
-    if (NULL == p_header)
-    {
-        goto cleanup;
-    }
-    be_write_u32(p_header, (uint32_t)item_total);
-    le_write_u32(&p_header[4], p_item->p_key->mp4_atom);
-    be_write_u32(&p_header[8], (uint32_t)(item_total - MP4_BOX_HEADER_SIZE));
-    le_write_u32(&p_header[12], MP4_TYPE_DATA);
-    be_write_u32(&p_header[16], MP4_DATA_TYPE_UTF8);
-    be_write_u32(&p_header[20], 0u);
-    if (false == buf_append(p_out, p_header, MP4_ILST_ITEM_OVERHEAD))
-    {
-        goto cleanup;
-    }
-    if (false == buf_append(p_out, utf8_value.p_data, utf8_value.size))
-    {
-        goto cleanup;
-    }
-    ok = true;
+    ok = mp4_append_u32(p_out, (uint32_t)item_total);
+    ok = ok && mp4_append_fourcc(p_out, p_item->p_key->mp4_atom);
+    ok = ok && mp4_append_u32(p_out, (uint32_t)(item_total - MP4_BOX_HEADER_SIZE));
+    ok = ok && mp4_append_fourcc(p_out, MP4_TYPE_DATA);
+    ok = ok && mp4_append_u32(p_out, data_type);
+    ok = ok && mp4_append_u32(p_out, 0u);
+    ok = ok && buf_append(p_out, value.p_data, value.size);
 
 cleanup:
-    mem_free(p_header);
-    span_free(&utf8_value);
+    span_free(&value);
 
     return ok;
 }
@@ -1349,16 +1887,10 @@ static bool mp4_apply_item(byte_buffer_t * p_moov, const mp4_path_t * p_path, co
     bool ok = false;
     box_find_t find = { 0 };
     box_ref_t ref = { 0 };
-    mp4_ancestors_t ancestors = { 0 };
     byte_buffer_t item_bytes = { 0 };
     buffer_splice_t splice = { 0 };
     int64_t delta = 0;
 
-    ancestors.offsets[0] = 0u;
-    ancestors.offsets[1] = p_path->udta_offset;
-    ancestors.offsets[2] = p_path->meta_offset;
-    ancestors.offsets[3] = p_path->ilst_offset;
-    ancestors.count = MP4_ANCESTOR_MAX;
     find.start = p_path->ilst_offset + MP4_BOX_HEADER_SIZE;
     find.end = p_path->ilst_offset + be_read_u32(&p_moov->p_data[p_path->ilst_offset]);
     find.fourcc = p_item->p_key->mp4_atom;
@@ -1381,7 +1913,7 @@ static bool mp4_apply_item(byte_buffer_t * p_moov, const mp4_path_t * p_path, co
         {
             goto cleanup;
         }
-        ok = mp4_bump_sizes(p_moov, &ancestors, -(int64_t)ref.size);
+        ok = mp4_bump_sizes(p_moov, &p_path->ancestors, -(int64_t)ref.size);
         goto cleanup;
     }
     if (false == buf_init(&item_bytes, 0u))
@@ -1410,7 +1942,7 @@ static bool mp4_apply_item(byte_buffer_t * p_moov, const mp4_path_t * p_path, co
     {
         goto cleanup;
     }
-    ok = mp4_bump_sizes(p_moov, &ancestors, delta);
+    ok = mp4_bump_sizes(p_moov, &p_path->ancestors, delta);
 
 cleanup:
     buf_free(&item_bytes);
@@ -1425,11 +1957,11 @@ static void mp4_patch_chunk_table(mp4_patch_t * p_patch, uint64_t payload_start,
     uint64_t value = 0u;
     uint32_t index = 0u;
 
-    entry_count = be_read_u32(&p_patch->p_moov->p_data[payload_start + 4u]);
-    entry_offset = payload_start + 8u;
+    entry_count = be_read_u32(&p_patch->p_moov->p_data[payload_start + MP4_TABLE_COUNT_OFFSET]);
+    entry_offset = payload_start + MP4_TABLE_ENTRIES_OFFSET;
     for (index = 0u; index < entry_count; index++)
     {
-        if ((entry_offset + 4u) > payload_end)
+        if ((entry_offset + MP4_STCO_ENTRY_SIZE) > payload_end)
         {
             p_patch->ok = false;
 
@@ -1447,7 +1979,7 @@ static void mp4_patch_chunk_table(mp4_patch_t * p_patch, uint64_t payload_start,
             }
             be_write_u32(&p_patch->p_moov->p_data[entry_offset], (uint32_t)value);
         }
-        entry_offset += 4u;
+        entry_offset += MP4_STCO_ENTRY_SIZE;
     }
 }
 
@@ -1458,11 +1990,11 @@ static void mp4_patch_chunk_table64(mp4_patch_t * p_patch, uint64_t payload_star
     uint64_t value = 0u;
     uint32_t index = 0u;
 
-    entry_count = be_read_u32(&p_patch->p_moov->p_data[payload_start + 4u]);
-    entry_offset = payload_start + 8u;
+    entry_count = be_read_u32(&p_patch->p_moov->p_data[payload_start + MP4_TABLE_COUNT_OFFSET]);
+    entry_offset = payload_start + MP4_TABLE_ENTRIES_OFFSET;
     for (index = 0u; index < entry_count; index++)
     {
-        if ((entry_offset + 8u) > payload_end)
+        if ((entry_offset + MP4_CO64_ENTRY_SIZE) > payload_end)
         {
             p_patch->ok = false;
 
@@ -1474,7 +2006,7 @@ static void mp4_patch_chunk_table64(mp4_patch_t * p_patch, uint64_t payload_star
             value = (uint64_t)((int64_t)value + p_patch->delta);
             be_write_u64(&p_patch->p_moov->p_data[entry_offset], value);
         }
-        entry_offset += 8u;
+        entry_offset += MP4_CO64_ENTRY_SIZE;
     }
 }
 
@@ -1489,7 +2021,7 @@ static void mp4_patch_walk(mp4_patch_t * p_patch, uint64_t start, uint64_t end)
     while (((offset + MP4_BOX_HEADER_SIZE) <= end) && (true == p_patch->ok))
     {
         size32 = be_read_u32(&p_patch->p_moov->p_data[offset]);
-        box_type = le_read_u32(&p_patch->p_moov->p_data[offset + 4u]);
+        box_type = le_read_u32(&p_patch->p_moov->p_data[offset + MP4_BOX_TYPE_OFFSET]);
         if ((MP4_BOX_HEADER_SIZE > size32) || ((offset + size32) > end))
         {
             p_patch->ok = false;
@@ -1499,24 +2031,21 @@ static void mp4_patch_walk(mp4_patch_t * p_patch, uint64_t start, uint64_t end)
         payload_start = offset + MP4_BOX_HEADER_SIZE;
         if (MP4_TYPE_STCO == box_type)
         {
-            if ((payload_start + 8u) <= (offset + size32))
+            if ((payload_start + MP4_TABLE_ENTRIES_OFFSET) <= (offset + size32))
             {
                 mp4_patch_chunk_table(p_patch, payload_start, offset + size32);
             }
         }
         else if (MP4_TYPE_CO64 == box_type)
         {
-            if ((payload_start + 8u) <= (offset + size32))
+            if ((payload_start + MP4_TABLE_ENTRIES_OFFSET) <= (offset + size32))
             {
                 mp4_patch_chunk_table64(p_patch, payload_start, offset + size32);
             }
         }
         else if (MP4_TYPE_META == box_type)
         {
-            if ((payload_start + MP4_FULLBOX_HEADER_SIZE) <= (offset + size32))
-            {
-                mp4_patch_walk(p_patch, payload_start + MP4_FULLBOX_HEADER_SIZE, offset + size32);
-            }
+            mp4_patch_walk(p_patch, offset + mp4_meta_child_skip(p_patch->p_moov, offset), offset + size32);
         }
         else if (true == mp4_is_container(box_type))
         {
@@ -1552,11 +2081,10 @@ cleanup:
     return ok;
 }
 
-static bool mp4_check_editable(file_t * p_file, const mp4_layout_t * p_layout)
+static bool mp4_check_editable(const mp4_layout_t * p_layout)
 {
     bool ok = false;
 
-    (void)p_file;
     if (false == p_layout->moov_found)
     {
         con_write_line(L"Error: no moov box found; the file does not look like a complete MP4.");
@@ -1584,50 +2112,333 @@ cleanup:
     return ok;
 }
 
-bool mp4_edit(file_t * p_file, const edit_request_t * p_request, const wchar_t * p_path)
+static bool mp4_load_moov(file_t * p_file, const mp4_layout_t * p_layout, byte_buffer_t * p_moov)
 {
     bool ok = false;
-    mp4_layout_t layout = { 0 };
-    byte_buffer_t moov = { 0 };
     byte_span_t window = { 0 };
-    mp4_path_t path = { 0 };
-    mp4_patch_t patch = { 0 };
-    file_t temp_file = { 0 };
-    file_copy_t copy = { 0 };
-    byte_span_t moov_span = { 0 };
-    wchar_t * p_temp_path = NULL;
-    int64_t delta = 0;
-    uint32_t index = 0u;
-    bool temp_created = false;
 
-    temp_file.h_file = INVALID_HANDLE_VALUE;
-    if ((NULL == p_file) || (NULL == p_request) || (NULL == p_path))
+    if (false == buf_init(p_moov, p_layout->moov_total))
     {
         goto cleanup;
     }
-    if (false == mp4_scan_layout(p_file, &layout))
-    {
-        con_write_line(L"Error: could not parse the top-level box structure.");
-        goto cleanup;
-    }
-    if (false == mp4_check_editable(p_file, &layout))
-    {
-        goto cleanup;
-    }
-    if (false == buf_init(&moov, layout.moov_total))
-    {
-        goto cleanup;
-    }
-    window.p_data = moov.p_data;
-    window.size = layout.moov_total;
-    if (false == file_read_at(p_file, layout.moov_offset, &window))
+    window.p_data = p_moov->p_data;
+    window.size = p_layout->moov_total;
+    if (false == file_read_at(p_file, p_layout->moov_offset, &window))
     {
         con_write_line(L"Error: failed to read the moov box.");
         goto cleanup;
     }
-    moov.size = layout.moov_total;
+    p_moov->size = p_layout->moov_total;
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static void mp4_make_plan(const mp4_layout_t * p_layout, uint64_t new_size, mp4_plan_t * p_plan)
+{
+    uint64_t available = 0u;
+    uint64_t leftover = 0u;
+
+    mem_zero(p_plan, sizeof(*p_plan));
+    if (true == p_layout->moov_is_last)
+    {
+        p_plan->strategy = MP4_STRATEGY_TRUNCATE;
+        p_plan->region_total = p_layout->moov_total;
+
+        return;
+    }
+    available = p_layout->moov_total;
+    if (true == p_layout->next_is_free)
+    {
+        available += p_layout->next_total;
+    }
+    if (new_size <= available)
+    {
+        leftover = available - new_size;
+        if ((0u == leftover) || (MP4_EMPTY_BOX_SIZE <= leftover))
+        {
+            p_plan->strategy = MP4_STRATEGY_PAD;
+            p_plan->pad_size = leftover;
+            p_plan->region_total = available;
+
+            return;
+        }
+    }
+    p_plan->strategy = MP4_STRATEGY_REWRITE;
+    p_plan->pad_size = MP4_PADDING_RESERVE;
+    p_plan->region_total = available;
+    p_plan->delta = (int64_t)(new_size + MP4_PADDING_RESERVE) - (int64_t)available;
+}
+
+static void mp4_print_plan(const mp4_layout_t * p_layout, uint64_t new_size, const mp4_plan_t * p_plan)
+{
+    con_write(L"moov: ");
+    con_write_u64(p_layout->moov_total);
+    con_write(L" -> ");
+    con_write_u64(new_size);
+    con_write(L" bytes; ");
+    if (MP4_STRATEGY_TRUNCATE == p_plan->strategy)
+    {
+        con_write_line(L"in place (moov is the last box, no chunk offsets change).");
+    }
+    else if (MP4_STRATEGY_PAD == p_plan->strategy)
+    {
+        con_write(L"in place (fits in existing moov/free space, ");
+        con_write_u64(p_plan->pad_size);
+        con_write_line(L" bytes of padding remain).");
+    }
+    else
+    {
+        con_write(L"full rewrite (chunk offsets shift by ");
+        if (0 > p_plan->delta)
+        {
+            con_write(L"-");
+            con_write_u64((uint64_t)(-p_plan->delta));
+        }
+        else
+        {
+            con_write_u64((uint64_t)p_plan->delta);
+        }
+        con_write(L" bytes, ");
+        con_write_u64(p_plan->pad_size);
+        con_write_line(L" bytes of padding reserved for future in-place edits).");
+    }
+}
+
+static bool mp4_write_free_box(file_t * p_file, uint64_t offset, uint64_t size)
+{
+    bool ok = false;
+    byte_span_t bytes = { 0 };
+
+    if (0u == size)
+    {
+        ok = true;
+        goto cleanup;
+    }
+    if ((MP4_EMPTY_BOX_SIZE > size) || (MP4_SIZE_FIELD_MAX < size))
+    {
+        goto cleanup;
+    }
+    if (false == span_alloc(&bytes, size))
+    {
+        goto cleanup;
+    }
+    be_write_u32(bytes.p_data, (uint32_t)size);
+    le_write_u32(&bytes.p_data[MP4_BOX_TYPE_OFFSET], MP4_TYPE_FREE);
+    ok = file_write_at(p_file, offset, &bytes);
+
+cleanup:
+    span_free(&bytes);
+
+    return ok;
+}
+
+static bool mp4_write_in_place(const wchar_t * p_path, const mp4_rewrite_t * p_rewrite)
+{
+    bool ok = false;
+    file_t rw_file = { 0 };
+    byte_span_t moov_span = { 0 };
+    uint64_t moov_end = 0u;
+    bool opened = false;
+
+    rw_file.h_file = INVALID_HANDLE_VALUE;
+    if (false == file_open(p_path, true, &rw_file))
+    {
+        con_write_line(L"Error: could not open the file for writing.");
+        goto cleanup;
+    }
+    opened = true;
+    moov_span.p_data = p_rewrite->p_moov->p_data;
+    moov_span.size = p_rewrite->p_moov->size;
+    moov_end = p_rewrite->p_layout->moov_offset + moov_span.size;
+    if (false == file_write_at(&rw_file, p_rewrite->p_layout->moov_offset, &moov_span))
+    {
+        con_write_line(L"Error: failed to write the moov box.");
+        goto cleanup;
+    }
+    if (MP4_STRATEGY_TRUNCATE == p_rewrite->p_plan->strategy)
+    {
+        if (false == file_truncate(&rw_file, moov_end))
+        {
+            con_write_line(L"Error: failed to set the new file length.");
+            goto cleanup;
+        }
+    }
+    else
+    {
+        if (false == mp4_write_free_box(&rw_file, moov_end, p_rewrite->p_plan->pad_size))
+        {
+            con_write_line(L"Error: failed to write the padding box.");
+            goto cleanup;
+        }
+    }
+    ok = true;
+
+cleanup:
+    if (true == opened)
+    {
+        file_close(&rw_file);
+    }
+
+    return ok;
+}
+
+static bool mp4_write_rewrite(const mp4_rewrite_t * p_rewrite, const wchar_t * p_temp_path)
+{
+    bool ok = false;
+    file_t temp_file = { 0 };
+    file_copy_t copy = { 0 };
+    byte_span_t moov_span = { 0 };
+    uint64_t region_end = 0u;
+
+    temp_file.h_file = INVALID_HANDLE_VALUE;
+    if (false == file_create(p_temp_path, &temp_file))
+    {
+        con_write_line(L"Error: could not create the temporary output file.");
+        goto cleanup;
+    }
+    copy.p_source = p_rewrite->p_file;
+    copy.p_target = &temp_file;
+    if (false == file_copy_range(&copy, 0u, p_rewrite->p_layout->moov_offset))
+    {
+        goto cleanup;
+    }
+    moov_span.p_data = p_rewrite->p_moov->p_data;
+    moov_span.size = p_rewrite->p_moov->size;
+    if (false == file_append(&temp_file, &moov_span))
+    {
+        goto cleanup;
+    }
+    if (false == mp4_write_free_box(&temp_file, temp_file.size, p_rewrite->p_plan->pad_size))
+    {
+        goto cleanup;
+    }
+    region_end = p_rewrite->p_layout->moov_offset + p_rewrite->p_plan->region_total;
+    if (false == file_copy_range(&copy, region_end, p_rewrite->p_file->size - region_end))
+    {
+        goto cleanup;
+    }
+    ok = true;
+
+cleanup:
+    file_close(&temp_file);
+
+    return ok;
+}
+
+static bool mp4_commit(const wchar_t * p_path, const edit_request_t * p_request, mp4_rewrite_t * p_rewrite)
+{
+    bool ok = false;
+    wchar_t * p_temp_path = NULL;
+    mp4_patch_t patch = { 0 };
+    byte_buffer_t * p_moov = NULL;
+    bool temp_created = false;
+
+    p_moov = p_rewrite->p_moov;
+    if (MP4_STRATEGY_REWRITE != p_rewrite->p_plan->strategy)
+    {
+        file_close(p_rewrite->p_file);
+        if ((true == p_request->keep_backup) && (false == file_make_backup(p_path)))
+        {
+            con_write_line(L"Error: could not create the backup copy.");
+            goto cleanup;
+        }
+        if (false == mp4_write_in_place(p_path, p_rewrite))
+        {
+            goto cleanup;
+        }
+        con_write_line((MP4_STRATEGY_TRUNCATE == p_rewrite->p_plan->strategy) ? L"Updated in place: moov rewritten at the end of the file (no chunk offsets changed)." : L"Updated in place: moov rewritten into existing free space (no chunk offsets changed).");
+        ok = true;
+        goto cleanup;
+    }
+    if (0 != p_rewrite->p_plan->delta)
+    {
+        patch.p_moov = p_moov;
+        patch.delta = p_rewrite->p_plan->delta;
+        patch.boundary = p_rewrite->p_layout->moov_offset;
+        patch.ok = true;
+        mp4_patch_walk(&patch, MP4_BOX_HEADER_SIZE, p_moov->size);
+        if (false == patch.ok)
+        {
+            con_write_line(L"Error: failed to patch chunk offset tables (stco/co64).");
+            goto cleanup;
+        }
+    }
+    p_temp_path = str_concat(p_path, L".vmtmp");
+    if (NULL == p_temp_path)
+    {
+        goto cleanup;
+    }
+    temp_created = true;
+    if (false == mp4_write_rewrite(p_rewrite, p_temp_path))
+    {
+        goto cleanup;
+    }
+    file_close(p_rewrite->p_file);
+    if (false == file_replace(p_temp_path, p_path, p_request->keep_backup))
+    {
+        con_write_line(L"Error: could not replace the original file.");
+        goto cleanup;
+    }
+    temp_created = false;
+    con_write(L"Updated: file rewritten with chunk offsets patched; ");
+    con_write_u64(p_rewrite->p_plan->pad_size);
+    con_write_line(L" bytes of padding reserved after moov so later edits can be applied in place.");
+    ok = true;
+
+cleanup:
+    if (true == temp_created)
+    {
+        DeleteFileW(p_temp_path);
+    }
+    mem_free(p_temp_path);
+
+    return ok;
+}
+
+bool mp4_edit(const wchar_t * p_path, const edit_request_t * p_request)
+{
+    bool ok = false;
+    file_t input_file = { 0 };
+    mp4_layout_t layout = { 0 };
+    byte_buffer_t moov = { 0 };
+    mp4_path_t path = { 0 };
+    mp4_plan_t plan = { 0 };
+    mp4_rewrite_t rewrite = { 0 };
+    uint32_t index = 0u;
+
+    input_file.h_file = INVALID_HANDLE_VALUE;
+    if ((NULL == p_path) || (NULL == p_request))
+    {
+        goto cleanup;
+    }
+    if (false == file_open(p_path, false, &input_file))
+    {
+        con_write_line(L"Error: could not open the file for reading.");
+        goto cleanup;
+    }
+    if (false == mp4_scan_layout(&input_file, &layout))
+    {
+        con_write_line(L"Error: could not parse the top-level box structure.");
+        goto cleanup;
+    }
+    if (false == mp4_check_editable(&layout))
+    {
+        goto cleanup;
+    }
+    if (false == mp4_load_moov(&input_file, &layout, &moov))
+    {
+        goto cleanup;
+    }
     if (false == mp4_reject_mvex(&moov))
     {
+        goto cleanup;
+    }
+    if (false == mp4_remove_udta_text(&moov, p_request))
+    {
+        con_write_line(L"Error: could not parse the udta box contents.");
         goto cleanup;
     }
     if (false == mp4_ensure_path(&moov, &path))
@@ -1643,64 +2454,22 @@ bool mp4_edit(file_t * p_file, const edit_request_t * p_request, const wchar_t *
             goto cleanup;
         }
     }
-    delta = (int64_t)moov.size - (int64_t)layout.moov_total;
-    if (0 != delta)
+    mp4_make_plan(&layout, moov.size, &plan);
+    if (true == p_request->dry_run)
     {
-        patch.p_moov = &moov;
-        patch.delta = delta;
-        patch.boundary = layout.moov_offset;
-        patch.ok = true;
-        mp4_patch_walk(&patch, MP4_BOX_HEADER_SIZE, moov.size);
-        if (false == patch.ok)
-        {
-            con_write_line(L"Error: failed to patch chunk offset tables (stco/co64).");
-            goto cleanup;
-        }
-    }
-    p_temp_path = str_concat(p_path, L".vmtmp");
-    if (NULL == p_temp_path)
-    {
+        con_write(L"Dry run: ");
+        mp4_print_plan(&layout, moov.size, &plan);
+        ok = true;
         goto cleanup;
     }
-    if (false == file_create(p_temp_path, &temp_file))
-    {
-        con_write_line(L"Error: could not create the temporary output file.");
-        goto cleanup;
-    }
-    temp_created = true;
-    copy.p_source = p_file;
-    copy.p_target = &temp_file;
-    if (false == file_copy_range(&copy, 0u, layout.moov_offset))
-    {
-        goto cleanup;
-    }
-    moov_span.p_data = moov.p_data;
-    moov_span.size = moov.size;
-    if (false == file_append(&temp_file, &moov_span))
-    {
-        goto cleanup;
-    }
-    if (false == file_copy_range(&copy, layout.moov_offset + layout.moov_total, p_file->size - layout.moov_offset - layout.moov_total))
-    {
-        goto cleanup;
-    }
-    file_close(&temp_file);
-    file_close(p_file);
-    if (false == file_replace(p_temp_path, p_path))
-    {
-        con_write_line(L"Error: could not replace the original file.");
-        goto cleanup;
-    }
-    temp_created = false;
-    ok = true;
+    rewrite.p_file = &input_file;
+    rewrite.p_layout = &layout;
+    rewrite.p_plan = &plan;
+    rewrite.p_moov = &moov;
+    ok = mp4_commit(p_path, p_request, &rewrite);
 
 cleanup:
-    file_close(&temp_file);
-    if (true == temp_created)
-    {
-        DeleteFileW(p_temp_path);
-    }
-    mem_free(p_temp_path);
+    file_close(&input_file);
     buf_free(&moov);
 
     return ok;
@@ -1712,11 +2481,12 @@ static bool mp4_read_one_tag(const byte_buffer_t * p_moov, const box_ref_t * p_i
     box_find_t find = { 0 };
     box_ref_t data_ref = { 0 };
     str_builder_t builder = { 0 };
-    byte_span_t text = { 0 };
+    byte_span_t value = { 0 };
+    meta_pair_t pair = { 0 };
     uint32_t value_type = 0u;
     const meta_key_t * p_key = NULL;
 
-    p_key = meta_key_by_mp4(le_read_u32(&p_moov->p_data[p_item->offset + 4u]));
+    p_key = meta_key_by_mp4(le_read_u32(&p_moov->p_data[p_item->offset + MP4_BOX_TYPE_OFFSET]));
     if ((NULL == p_key) || (NULL != tag_set_get(p_tags, p_key)))
     {
         ok = true;
@@ -1735,15 +2505,113 @@ static bool mp4_read_one_tag(const byte_buffer_t * p_moov, const box_ref_t * p_i
         goto cleanup;
     }
     value_type = be_read_u32(&p_moov->p_data[data_ref.offset + MP4_BOX_HEADER_SIZE]) & MP4_DATA_TYPE_MASK;
-    if (MP4_DATA_TYPE_UTF8 != value_type)
+    value.p_data = &p_moov->p_data[data_ref.offset + (MP4_ILST_ITEM_OVERHEAD - MP4_BOX_HEADER_SIZE)];
+    value.size = data_ref.size - (MP4_ILST_ITEM_OVERHEAD - MP4_BOX_HEADER_SIZE);
+    ok = true;
+    if (META_KIND_PAIR == p_key->kind)
+    {
+        if ((MP4_DATA_TYPE_BINARY == value_type) && (true == mp4_pair_from_value(&value, &pair)))
+        {
+            ok = tag_set_add(p_tags, p_key, meta_pair_format(&pair));
+        }
+        goto cleanup;
+    }
+    if (META_KIND_IMAGE == p_key->kind)
+    {
+        sb_text(&builder, (MP4_DATA_TYPE_PNG == value_type) ? L"(PNG image, " : L"(JPEG image, ");
+        sb_u64(&builder, value.size);
+        sb_text(&builder, L" bytes)");
+        ok = tag_set_add(p_tags, p_key, sb_take(&builder));
+        goto cleanup;
+    }
+    if (MP4_DATA_TYPE_UTF8 == value_type)
+    {
+        sb_utf8_span(&builder, &value);
+        ok = tag_set_add(p_tags, p_key, sb_take(&builder));
+    }
+
+cleanup:
+    sb_free(&builder);
+
+    return ok;
+}
+
+static bool mp4_read_ilst_tags(const byte_buffer_t * p_moov, const mp4_path_t * p_path, tag_set_t * p_tags)
+{
+    bool ok = false;
+    box_ref_t item_ref = { 0 };
+    uint64_t offset = 0u;
+    uint64_t ilst_end = 0u;
+    uint32_t item_size = 0u;
+
+    ilst_end = p_path->ilst_offset + be_read_u32(&p_moov->p_data[p_path->ilst_offset]);
+    offset = p_path->ilst_offset + MP4_BOX_HEADER_SIZE;
+    while ((offset + MP4_BOX_HEADER_SIZE) <= ilst_end)
+    {
+        item_size = be_read_u32(&p_moov->p_data[offset]);
+        if ((MP4_BOX_HEADER_SIZE > item_size) || ((offset + item_size) > ilst_end))
+        {
+            break;
+        }
+        item_ref.offset = offset;
+        item_ref.size = item_size;
+        item_ref.found = true;
+        if (false == mp4_read_one_tag(p_moov, &item_ref, p_tags))
+        {
+            goto cleanup;
+        }
+        offset += item_size;
+    }
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static bool mp4_read_udta_tags(const byte_buffer_t * p_moov, const mp4_path_t * p_path, tag_set_t * p_tags)
+{
+    bool ok = false;
+    str_builder_t builder = { 0 };
+    byte_span_t payload = { 0 };
+    uint64_t offset = 0u;
+    uint64_t udta_end = 0u;
+    uint32_t size32 = 0u;
+    uint32_t box_type = 0u;
+    const meta_key_t * p_key = NULL;
+
+    if (false == p_path->udta_found)
     {
         ok = true;
         goto cleanup;
     }
-    text.p_data = &p_moov->p_data[data_ref.offset + (MP4_ILST_ITEM_OVERHEAD - MP4_BOX_HEADER_SIZE)];
-    text.size = data_ref.size - (MP4_ILST_ITEM_OVERHEAD - MP4_BOX_HEADER_SIZE);
-    sb_utf8_span(&builder, &text);
-    ok = tag_set_add(p_tags, p_key, sb_take(&builder));
+    udta_end = p_path->udta_offset + be_read_u32(&p_moov->p_data[p_path->udta_offset]);
+    offset = p_path->udta_offset + MP4_BOX_HEADER_SIZE;
+    while ((offset + MP4_BOX_HEADER_SIZE) <= udta_end)
+    {
+        size32 = be_read_u32(&p_moov->p_data[offset]);
+        box_type = le_read_u32(&p_moov->p_data[offset + MP4_BOX_TYPE_OFFSET]);
+        if ((MP4_BOX_HEADER_SIZE > size32) || ((offset + size32) > udta_end))
+        {
+            break;
+        }
+        p_key = mp4_key_by_udta_atom(box_type);
+        if ((NULL != p_key) && (META_KIND_TEXT == p_key->kind) && (NULL == tag_set_get(p_tags, p_key)))
+        {
+            payload.p_data = &p_moov->p_data[offset + MP4_BOX_HEADER_SIZE];
+            payload.size = size32 - MP4_BOX_HEADER_SIZE;
+            if (true == mp4_sb_udta_text(&builder, &payload))
+            {
+                if (false == tag_set_add(p_tags, p_key, sb_take(&builder)))
+                {
+                    goto cleanup;
+                }
+            }
+            sb_reset(&builder);
+        }
+        offset += size32;
+    }
+    ok = true;
 
 cleanup:
     sb_free(&builder);
@@ -1756,14 +2624,9 @@ bool mp4_read_tags(file_t * p_file, tag_set_t * p_tags)
     bool ok = false;
     mp4_layout_t layout = { 0 };
     byte_buffer_t moov = { 0 };
-    byte_span_t window = { 0 };
-    box_find_t find = { 0 };
-    box_ref_t udta_ref = { 0 };
-    box_ref_t meta_ref = { 0 };
-    box_ref_t ilst_ref = { 0 };
-    box_ref_t item_ref = { 0 };
-    uint64_t offset = 0u;
-    uint32_t item_size = 0u;
+    mp4_path_t path = { 0 };
+    str_builder_t capture = { 0 };
+    bool loaded = false;
 
     if ((NULL == p_file) || (NULL == p_tags))
     {
@@ -1778,60 +2641,35 @@ bool mp4_read_tags(file_t * p_file, tag_set_t * p_tags)
     {
         goto cleanup;
     }
-    if (false == buf_init(&moov, layout.moov_total))
+    con_capture_begin(&capture);
+    loaded = mp4_load_moov(p_file, &layout, &moov);
+    con_capture_end();
+    if (false == loaded)
     {
         ok = false;
         goto cleanup;
     }
-    window.p_data = moov.p_data;
-    window.size = layout.moov_total;
-    if (false == file_read_at(p_file, layout.moov_offset, &window))
-    {
-        ok = false;
-        goto cleanup;
-    }
-    moov.size = layout.moov_total;
-    find.start = MP4_BOX_HEADER_SIZE;
-    find.end = moov.size;
-    find.fourcc = MP4_TYPE_UDTA;
-    if ((false == mp4_buffer_find(&moov, &find, &udta_ref)) || (false == udta_ref.found))
+    if (false == mp4_locate_ilst(&moov, &path))
     {
         goto cleanup;
     }
-    find.start = udta_ref.offset + MP4_BOX_HEADER_SIZE;
-    find.end = udta_ref.offset + udta_ref.size;
-    find.fourcc = MP4_TYPE_META;
-    if ((false == mp4_buffer_find(&moov, &find, &meta_ref)) || (false == meta_ref.found))
+    if (true == path.found)
     {
-        goto cleanup;
-    }
-    find.start = meta_ref.offset + MP4_META_CHILD_SKIP;
-    find.end = meta_ref.offset + meta_ref.size;
-    find.fourcc = MP4_TYPE_ILST;
-    if ((false == mp4_buffer_find(&moov, &find, &ilst_ref)) || (false == ilst_ref.found))
-    {
-        goto cleanup;
-    }
-    offset = ilst_ref.offset + MP4_BOX_HEADER_SIZE;
-    while ((offset + MP4_BOX_HEADER_SIZE) <= (ilst_ref.offset + ilst_ref.size))
-    {
-        item_size = be_read_u32(&moov.p_data[offset]);
-        if ((MP4_BOX_HEADER_SIZE > item_size) || ((offset + item_size) > (ilst_ref.offset + ilst_ref.size)))
-        {
-            break;
-        }
-        item_ref.offset = offset;
-        item_ref.size = item_size;
-        item_ref.found = true;
-        if (false == mp4_read_one_tag(&moov, &item_ref, p_tags))
+        if (false == mp4_read_ilst_tags(&moov, &path, p_tags))
         {
             ok = false;
             goto cleanup;
         }
-        offset += item_size;
+    }
+    if (false == mp4_read_udta_tags(&moov, &path, p_tags))
+    {
+        ok = false;
+        goto cleanup;
     }
 
 cleanup:
+    con_capture_end();
+    sb_free(&capture);
     buf_free(&moov);
 
     return ok;

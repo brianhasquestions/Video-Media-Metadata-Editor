@@ -4,9 +4,32 @@
 /* Required by the MSVC linker when floating point is used without the CRT. */
 int _fltused = 1;
 
+#define UTF8_ASCII_LIMIT (0x80u)
+#define UTF8_LEAD2_MIN (0xC2u)
+#define UTF8_LEAD2_MAX (0xDFu)
+#define UTF8_LEAD3_MIN (0xE0u)
+#define UTF8_LEAD3_MAX (0xEFu)
+#define UTF8_LEAD4_MIN (0xF0u)
+#define UTF8_LEAD4_MAX (0xF4u)
+#define UTF8_SEQUENCE_1 (1u)
+#define UTF8_SEQUENCE_2 (2u)
+#define UTF8_SEQUENCE_3 (3u)
+#define UTF8_SEQUENCE_4 (4u)
+#define UTF8_CONTINUATION_MASK (0xC0u)
+#define UTF8_CONTINUATION_VALUE (0x80u)
+#define UTF8_CONTINUATION_BITS (6u)
+#define UTF8_CONTINUATION_DATA_MASK (0x3Fu)
+#define UTF8_MIN_3BYTE (0x800u)
+#define UTF8_MIN_4BYTE (0x10000u)
+#define UTF8_SURROGATE_MIN (0xD800u)
+#define UTF8_SURROGATE_MAX (0xDFFFu)
+#define UNICODE_CODE_POINT_MAX (0x10FFFFu)
+#define JSON_CONTROL_ESCAPE_PREFIX L"\\u00"
+
 static HANDLE g_h_output = NULL;
 static bool g_output_is_console = false;
 static str_builder_t * g_p_capture = NULL;
+static const wchar_t g_hex_digits[] = L"0123456789ABCDEF";
 
 /* The compiler emits calls to memset/memcpy for struct initialization even
    without the CRT, so minimal rep-string implementations are provided. */
@@ -111,7 +134,7 @@ uint64_t str_length(const wchar_t * p_text)
     {
         goto cleanup;
     }
-    while ((length < PLATFORM_STRING_LENGTH_MAX) && (L'\0' != p_text[length]))
+    while ((PLATFORM_STRING_LENGTH_MAX > length) && (L'\0' != p_text[length]))
     {
         length++;
     }
@@ -336,6 +359,116 @@ bool wide_to_ansi(const wchar_t * p_text, byte_span_t * p_out)
     return ok;
 }
 
+bool str_parse_u64(const wchar_t * p_text, uint64_t * p_value)
+{
+    bool ok = false;
+    uint64_t value = 0u;
+    uint64_t index = 0u;
+    uint64_t digit = 0u;
+
+    if ((NULL == p_text) || (NULL == p_value) || (L'\0' == p_text[0]))
+    {
+        goto cleanup;
+    }
+    while (L'\0' != p_text[index])
+    {
+        if ((L'0' > p_text[index]) || (L'9' < p_text[index]))
+        {
+            goto cleanup;
+        }
+        digit = (uint64_t)(p_text[index] - L'0');
+        if (value > ((UINT64_MAX - digit) / PLATFORM_DECIMAL_BASE))
+        {
+            goto cleanup;
+        }
+        value = (value * PLATFORM_DECIMAL_BASE) + digit;
+        index++;
+    }
+    *p_value = value;
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+static uint32_t utf8_sequence_length(uint8_t lead)
+{
+    uint32_t length = 0u;
+
+    if (UTF8_ASCII_LIMIT > lead)
+    {
+        length = UTF8_SEQUENCE_1;
+    }
+    else if ((UTF8_LEAD2_MIN <= lead) && (UTF8_LEAD2_MAX >= lead))
+    {
+        length = UTF8_SEQUENCE_2;
+    }
+    else if ((UTF8_LEAD3_MIN <= lead) && (UTF8_LEAD3_MAX >= lead))
+    {
+        length = UTF8_SEQUENCE_3;
+    }
+    else if ((UTF8_LEAD4_MIN <= lead) && (UTF8_LEAD4_MAX >= lead))
+    {
+        length = UTF8_SEQUENCE_4;
+    }
+    else
+    {
+        length = 0u;
+    }
+
+    return length;
+}
+
+bool utf8_is_valid(const byte_span_t * p_span)
+{
+    bool valid = false;
+    uint64_t index = 0u;
+    uint32_t length = 0u;
+    uint32_t follow = 0u;
+    uint32_t code_point = 0u;
+
+    if (NULL == p_span)
+    {
+        goto cleanup;
+    }
+    while ((index < p_span->size) && (0u != p_span->p_data[index]))
+    {
+        length = utf8_sequence_length(p_span->p_data[index]);
+        if (0u == length)
+        {
+            goto cleanup;
+        }
+        if ((index + length) > p_span->size)
+        {
+            goto cleanup;
+        }
+        code_point = (UTF8_SEQUENCE_1 == length) ? p_span->p_data[index] : (uint32_t)(p_span->p_data[index] & (BYTE_MASK >> (length + 1u)));
+        for (follow = 1u; follow < length; follow++)
+        {
+            if (UTF8_CONTINUATION_VALUE != (p_span->p_data[index + follow] & UTF8_CONTINUATION_MASK))
+            {
+                goto cleanup;
+            }
+            code_point = (code_point << UTF8_CONTINUATION_BITS) | (uint32_t)(p_span->p_data[index + follow] & UTF8_CONTINUATION_DATA_MASK);
+        }
+        if ((UTF8_SEQUENCE_3 == length) && ((UTF8_MIN_3BYTE > code_point) || ((UTF8_SURROGATE_MIN <= code_point) && (UTF8_SURROGATE_MAX >= code_point))))
+        {
+            goto cleanup;
+        }
+        if ((UTF8_SEQUENCE_4 == length) && ((UTF8_MIN_4BYTE > code_point) || (UNICODE_CODE_POINT_MAX < code_point)))
+        {
+            goto cleanup;
+        }
+        index += length;
+    }
+    valid = true;
+
+cleanup:
+
+    return valid;
+}
+
 bool span_alloc(byte_span_t * p_span, uint64_t size)
 {
     bool ok = false;
@@ -420,10 +553,10 @@ static bool buf_reserve(byte_buffer_t * p_buffer, uint64_t needed_capacity)
     {
         goto cleanup;
     }
-    new_capacity = (0u == p_buffer->capacity) ? 64u : p_buffer->capacity;
+    new_capacity = (0u == p_buffer->capacity) ? PLATFORM_BUILDER_INITIAL_CAPACITY : p_buffer->capacity;
     while (new_capacity < needed_capacity)
     {
-        new_capacity *= 2u;
+        new_capacity *= PLATFORM_GROWTH_FACTOR;
     }
     p_new_data = (uint8_t *)mem_realloc(p_buffer->p_data, new_capacity);
     if (NULL == p_new_data)
@@ -498,71 +631,110 @@ cleanup:
     return ok;
 }
 
-uint16_t le_read_u16(const uint8_t * p_data)
+static uint64_t read_little_endian(const uint8_t * p_data, uint32_t byte_count)
 {
-    uint16_t value = 0u;
+    uint64_t value = 0u;
+    uint32_t index = 0u;
 
-    value = (uint16_t)((uint16_t)p_data[0] | ((uint16_t)p_data[1] << 8));
+    for (index = 0u; index < byte_count; index++)
+    {
+        value |= (uint64_t)p_data[index] << (BITS_PER_BYTE * index);
+    }
 
     return value;
+}
+
+static uint64_t read_big_endian(const uint8_t * p_data, uint32_t byte_count)
+{
+    uint64_t value = 0u;
+    uint32_t index = 0u;
+
+    for (index = 0u; index < byte_count; index++)
+    {
+        value = (value << BITS_PER_BYTE) | (uint64_t)p_data[index];
+    }
+
+    return value;
+}
+
+static void write_little_endian(uint8_t * p_data, uint64_t value, uint32_t byte_count)
+{
+    uint32_t index = 0u;
+
+    for (index = 0u; index < byte_count; index++)
+    {
+        p_data[index] = (uint8_t)((value >> (BITS_PER_BYTE * index)) & BYTE_MASK);
+    }
+}
+
+static void write_big_endian(uint8_t * p_data, uint64_t value, uint32_t byte_count)
+{
+    uint32_t index = 0u;
+
+    for (index = 0u; index < byte_count; index++)
+    {
+        p_data[byte_count - 1u - index] = (uint8_t)((value >> (BITS_PER_BYTE * index)) & BYTE_MASK);
+    }
+}
+
+uint16_t le_read_u16(const uint8_t * p_data)
+{
+    return (uint16_t)read_little_endian(p_data, U16_SIZE);
 }
 
 uint32_t le_read_u32(const uint8_t * p_data)
 {
-    uint32_t value = 0u;
+    return (uint32_t)read_little_endian(p_data, U32_SIZE);
+}
 
-    value = (uint32_t)p_data[0] | ((uint32_t)p_data[1] << 8) | ((uint32_t)p_data[2] << 16) | ((uint32_t)p_data[3] << 24);
-
-    return value;
+void le_write_u16(uint8_t * p_data, uint16_t value)
+{
+    write_little_endian(p_data, value, U16_SIZE);
 }
 
 void le_write_u32(uint8_t * p_data, uint32_t value)
 {
-    p_data[0] = (uint8_t)(value & 0xFFu);
-    p_data[1] = (uint8_t)((value >> 8) & 0xFFu);
-    p_data[2] = (uint8_t)((value >> 16) & 0xFFu);
-    p_data[3] = (uint8_t)((value >> 24) & 0xFFu);
+    write_little_endian(p_data, value, U32_SIZE);
 }
 
 uint16_t be_read_u16(const uint8_t * p_data)
 {
-    uint16_t value = 0u;
+    return (uint16_t)read_big_endian(p_data, U16_SIZE);
+}
 
-    value = (uint16_t)(((uint16_t)p_data[0] << 8) | (uint16_t)p_data[1]);
-
-    return value;
+uint32_t be_read_u24(const uint8_t * p_data)
+{
+    return (uint32_t)read_big_endian(p_data, U24_SIZE);
 }
 
 uint32_t be_read_u32(const uint8_t * p_data)
 {
-    uint32_t value = 0u;
-
-    value = ((uint32_t)p_data[0] << 24) | ((uint32_t)p_data[1] << 16) | ((uint32_t)p_data[2] << 8) | (uint32_t)p_data[3];
-
-    return value;
+    return (uint32_t)read_big_endian(p_data, U32_SIZE);
 }
 
 uint64_t be_read_u64(const uint8_t * p_data)
 {
-    uint64_t value = 0u;
+    return read_big_endian(p_data, U64_SIZE);
+}
 
-    value = ((uint64_t)be_read_u32(p_data) << 32) | (uint64_t)be_read_u32(&p_data[4]);
+void be_write_u16(uint8_t * p_data, uint16_t value)
+{
+    write_big_endian(p_data, value, U16_SIZE);
+}
 
-    return value;
+void be_write_u24(uint8_t * p_data, uint32_t value)
+{
+    write_big_endian(p_data, value, U24_SIZE);
 }
 
 void be_write_u32(uint8_t * p_data, uint32_t value)
 {
-    p_data[0] = (uint8_t)((value >> 24) & 0xFFu);
-    p_data[1] = (uint8_t)((value >> 16) & 0xFFu);
-    p_data[2] = (uint8_t)((value >> 8) & 0xFFu);
-    p_data[3] = (uint8_t)(value & 0xFFu);
+    write_big_endian(p_data, value, U32_SIZE);
 }
 
 void be_write_u64(uint8_t * p_data, uint64_t value)
 {
-    be_write_u32(p_data, (uint32_t)(value >> 32));
-    be_write_u32(&p_data[4], (uint32_t)(value & 0xFFFFFFFFu));
+    write_big_endian(p_data, value, U64_SIZE);
 }
 
 double f32_from_bits(uint32_t bits)
@@ -691,7 +863,7 @@ bool file_read_at(file_t * p_file, uint64_t offset, byte_span_t * p_span)
     remaining = p_span->size;
     while (0u != remaining)
     {
-        chunk = (remaining > PLATFORM_READ_LIMIT_PER_CALL) ? PLATFORM_READ_LIMIT_PER_CALL : (DWORD)remaining;
+        chunk = (PLATFORM_READ_LIMIT_PER_CALL < remaining) ? PLATFORM_READ_LIMIT_PER_CALL : (DWORD)remaining;
         if (0 == ReadFile(p_file->h_file, &p_span->p_data[done], chunk, &bytes_read, NULL))
         {
             goto cleanup;
@@ -729,7 +901,7 @@ bool file_write_at(file_t * p_file, uint64_t offset, const byte_span_t * p_span)
     remaining = p_span->size;
     while (0u != remaining)
     {
-        chunk = (remaining > PLATFORM_READ_LIMIT_PER_CALL) ? PLATFORM_READ_LIMIT_PER_CALL : (DWORD)remaining;
+        chunk = (PLATFORM_READ_LIMIT_PER_CALL < remaining) ? PLATFORM_READ_LIMIT_PER_CALL : (DWORD)remaining;
         if (0 == WriteFile(p_file->h_file, &p_span->p_data[done], chunk, &bytes_written, NULL))
         {
             goto cleanup;
@@ -784,7 +956,7 @@ bool file_copy_range(file_copy_t * p_copy, uint64_t offset, uint64_t length)
         ok = true;
         goto cleanup;
     }
-    if (false == span_alloc(&chunk, (length < PLATFORM_IO_CHUNK_SIZE) ? length : PLATFORM_IO_CHUNK_SIZE))
+    if (false == span_alloc(&chunk, (PLATFORM_IO_CHUNK_SIZE > length) ? length : PLATFORM_IO_CHUNK_SIZE))
     {
         goto cleanup;
     }
@@ -813,19 +985,267 @@ cleanup:
     return ok;
 }
 
-bool file_replace(const wchar_t * p_temp_path, const wchar_t * p_final_path)
+bool file_truncate(file_t * p_file, uint64_t new_size)
 {
     bool ok = false;
+
+    if ((NULL == p_file) || (INVALID_HANDLE_VALUE == p_file->h_file))
+    {
+        goto cleanup;
+    }
+    if (false == file_seek(p_file, new_size))
+    {
+        goto cleanup;
+    }
+    if (0 == SetEndOfFile(p_file->h_file))
+    {
+        goto cleanup;
+    }
+    p_file->size = new_size;
+    ok = true;
+
+cleanup:
+
+    return ok;
+}
+
+bool file_read_whole(const wchar_t * p_path, uint64_t max_size, byte_span_t * p_out)
+{
+    bool ok = false;
+    file_t file = { 0 };
+    bool opened = false;
+
+    file.h_file = INVALID_HANDLE_VALUE;
+    if ((NULL == p_path) || (NULL == p_out))
+    {
+        goto cleanup;
+    }
+    p_out->p_data = NULL;
+    p_out->size = 0u;
+    if (false == file_open(p_path, false, &file))
+    {
+        goto cleanup;
+    }
+    opened = true;
+    if ((0u == file.size) || (max_size < file.size))
+    {
+        goto cleanup;
+    }
+    if (false == span_alloc(p_out, file.size))
+    {
+        goto cleanup;
+    }
+    if (false == file_read_at(&file, 0u, p_out))
+    {
+        span_free(p_out);
+        goto cleanup;
+    }
+    ok = true;
+
+cleanup:
+    if (true == opened)
+    {
+        file_close(&file);
+    }
+
+    return ok;
+}
+
+bool file_replace(const wchar_t * p_temp_path, const wchar_t * p_final_path, bool keep_backup)
+{
+    bool ok = false;
+    wchar_t * p_backup_path = NULL;
+    DWORD attributes = 0u;
 
     if ((NULL == p_temp_path) || (NULL == p_final_path))
     {
         goto cleanup;
     }
-    ok = (0 != MoveFileExW(p_temp_path, p_final_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED));
+    attributes = GetFileAttributesW(p_final_path);
+    if (INVALID_FILE_ATTRIBUTES == attributes)
+    {
+        ok = (0 != MoveFileExW(p_temp_path, p_final_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED));
+        goto cleanup;
+    }
+    if (true == keep_backup)
+    {
+        p_backup_path = str_concat(p_final_path, L".bak");
+        if (NULL == p_backup_path)
+        {
+            goto cleanup;
+        }
+        DeleteFileW(p_backup_path);
+    }
+    ok = (0 != ReplaceFileW(p_final_path, p_temp_path, p_backup_path, REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, NULL, NULL));
+    if (false == ok)
+    {
+        if (true == keep_backup)
+        {
+            if (0 == CopyFileW(p_final_path, p_backup_path, FALSE))
+            {
+                goto cleanup;
+            }
+        }
+        ok = (0 != MoveFileExW(p_temp_path, p_final_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED));
+    }
+
+cleanup:
+    mem_free(p_backup_path);
+
+    return ok;
+}
+
+bool file_make_backup(const wchar_t * p_path)
+{
+    bool ok = false;
+    wchar_t * p_backup_path = NULL;
+
+    if (NULL == p_path)
+    {
+        goto cleanup;
+    }
+    p_backup_path = str_concat(p_path, L".bak");
+    if (NULL == p_backup_path)
+    {
+        goto cleanup;
+    }
+    ok = (0 != CopyFileW(p_path, p_backup_path, FALSE));
+
+cleanup:
+    mem_free(p_backup_path);
+
+    return ok;
+}
+
+static bool path_list_add(path_list_t * p_list, wchar_t * p_path)
+{
+    bool ok = false;
+    wchar_t ** pp_grown = NULL;
+    uint32_t new_capacity = 0u;
+
+    if ((NULL == p_list) || (NULL == p_path))
+    {
+        mem_free(p_path);
+        goto cleanup;
+    }
+    if (p_list->count == p_list->capacity)
+    {
+        new_capacity = (0u == p_list->capacity) ? PLATFORM_LIST_INITIAL_CAPACITY : (p_list->capacity * PLATFORM_GROWTH_FACTOR);
+        pp_grown = (wchar_t **)mem_realloc(p_list->pp_paths, (uint64_t)new_capacity * sizeof(wchar_t *));
+        if (NULL == pp_grown)
+        {
+            mem_free(p_path);
+            goto cleanup;
+        }
+        p_list->pp_paths = pp_grown;
+        p_list->capacity = new_capacity;
+    }
+    p_list->pp_paths[p_list->count] = p_path;
+    p_list->count++;
+    ok = true;
 
 cleanup:
 
     return ok;
+}
+
+static uint64_t path_directory_length(const wchar_t * p_pattern)
+{
+    uint64_t length = 0u;
+    uint64_t index = 0u;
+
+    length = str_length(p_pattern);
+    index = length;
+    while (0u != index)
+    {
+        index--;
+        if ((L'\\' == p_pattern[index]) || (L'/' == p_pattern[index]) || (L':' == p_pattern[index]))
+        {
+            length = index + 1u;
+            goto cleanup;
+        }
+    }
+    length = 0u;
+
+cleanup:
+
+    return length;
+}
+
+bool path_list_expand(const wchar_t * p_pattern, path_list_t * p_list)
+{
+    bool ok = false;
+    HANDLE h_find = INVALID_HANDLE_VALUE;
+    WIN32_FIND_DATAW * p_found = NULL;
+    wchar_t * p_directory = NULL;
+    wchar_t * p_full = NULL;
+    uint64_t directory_length = 0u;
+
+    if ((NULL == p_pattern) || (NULL == p_list))
+    {
+        goto cleanup;
+    }
+    if ((NULL == str_find_char(p_pattern, L'*')) && (NULL == str_find_char(p_pattern, L'?')))
+    {
+        ok = path_list_add(p_list, str_duplicate(p_pattern));
+        goto cleanup;
+    }
+    p_found = (WIN32_FIND_DATAW *)mem_alloc(sizeof(WIN32_FIND_DATAW));
+    if (NULL == p_found)
+    {
+        goto cleanup;
+    }
+    directory_length = path_directory_length(p_pattern);
+    p_directory = str_duplicate_range(p_pattern, directory_length);
+    if (NULL == p_directory)
+    {
+        goto cleanup;
+    }
+    h_find = FindFirstFileW(p_pattern, p_found);
+    if (INVALID_HANDLE_VALUE == h_find)
+    {
+        goto cleanup;
+    }
+    do
+    {
+        if (0u != (p_found->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            continue;
+        }
+        p_full = str_concat(p_directory, p_found->cFileName);
+        if (true == path_list_add(p_list, p_full))
+        {
+            ok = true;
+        }
+    } while (0 != FindNextFileW(h_find, p_found));
+
+cleanup:
+    if (INVALID_HANDLE_VALUE != h_find)
+    {
+        FindClose(h_find);
+    }
+    mem_free(p_directory);
+    mem_free(p_found);
+
+    return ok;
+}
+
+void path_list_free(path_list_t * p_list)
+{
+    uint32_t index = 0u;
+
+    if (NULL == p_list)
+    {
+        return;
+    }
+    for (index = 0u; index < p_list->count; index++)
+    {
+        mem_free(p_list->pp_paths[index]);
+    }
+    mem_free(p_list->pp_paths);
+    p_list->pp_paths = NULL;
+    p_list->count = 0u;
+    p_list->capacity = 0u;
 }
 
 void con_init(void)
@@ -939,10 +1359,10 @@ static bool sb_reserve(str_builder_t * p_builder, uint64_t needed_chars)
     {
         goto cleanup;
     }
-    new_capacity = (0u == p_builder->capacity) ? 64u : p_builder->capacity;
+    new_capacity = (0u == p_builder->capacity) ? PLATFORM_BUILDER_INITIAL_CAPACITY : p_builder->capacity;
     while (new_capacity < needed_chars)
     {
-        new_capacity *= 2u;
+        new_capacity *= PLATFORM_GROWTH_FACTOR;
     }
     p_new_data = (wchar_t *)mem_realloc(p_builder->p_data, new_capacity * sizeof(wchar_t));
     if (NULL == p_new_data)
@@ -1018,8 +1438,8 @@ bool sb_u64_pad(str_builder_t * p_builder, uint64_t value, uint32_t min_digits)
     {
         index--;
         digit_count++;
-        p_digits[index] = (wchar_t)(L'0' + (value % 10u));
-        value /= 10u;
+        p_digits[index] = (wchar_t)(L'0' + (value % PLATFORM_DECIMAL_BASE));
+        value /= PLATFORM_DECIMAL_BASE;
     } while ((0u != value) && (0u != index));
     while ((digit_count < min_digits) && (0u != index))
     {
@@ -1046,7 +1466,6 @@ bool sb_u64(str_builder_t * p_builder, uint64_t value)
 
 bool sb_hex(str_builder_t * p_builder, uint64_t value, uint32_t digits)
 {
-    static const wchar_t hex_chars[] = L"0123456789ABCDEF";
     bool ok = false;
     wchar_t * p_text = NULL;
     uint32_t index = 0u;
@@ -1069,8 +1488,8 @@ bool sb_hex(str_builder_t * p_builder, uint64_t value, uint32_t digits)
     while (0u != index)
     {
         index--;
-        p_text[index] = hex_chars[value & 0xFu];
-        value >>= 4;
+        p_text[index] = g_hex_digits[value & NIBBLE_MASK];
+        value >>= NIBBLE_BITS;
     }
     if (false == sb_text(p_builder, L"0x"))
     {
@@ -1080,6 +1499,31 @@ bool sb_hex(str_builder_t * p_builder, uint64_t value, uint32_t digits)
 
 cleanup:
     mem_free(p_text);
+
+    return ok;
+}
+
+bool sb_hex_bytes(str_builder_t * p_builder, const byte_span_t * p_span, wchar_t separator)
+{
+    bool ok = false;
+    uint64_t index = 0u;
+
+    if ((NULL == p_builder) || (NULL == p_span))
+    {
+        goto cleanup;
+    }
+    ok = true;
+    for (index = 0u; (true == ok) && (index < p_span->size); index++)
+    {
+        if ((0u != index) && (L'\0' != separator))
+        {
+            ok = sb_char(p_builder, separator);
+        }
+        ok = ok && sb_char(p_builder, g_hex_digits[(p_span->p_data[index] >> NIBBLE_BITS) & NIBBLE_MASK]);
+        ok = ok && sb_char(p_builder, g_hex_digits[p_span->p_data[index] & NIBBLE_MASK]);
+    }
+
+cleanup:
 
     return ok;
 }
@@ -1102,7 +1546,7 @@ bool sb_fourcc(str_builder_t * p_builder, uint32_t fourcc)
     }
     for (index = 0u; index < PLATFORM_FOURCC_CHAR_COUNT; index++)
     {
-        byte_value = (uint8_t)((fourcc >> (8u * index)) & 0xFFu);
+        byte_value = (uint8_t)((fourcc >> (BITS_PER_BYTE * index)) & BYTE_MASK);
         p_text[index] = (wchar_t)byte_value;
         if ((PLATFORM_MIN_PRINTABLE_CHAR > byte_value) || (PLATFORM_DELETE_CHAR == byte_value))
         {
@@ -1181,6 +1625,105 @@ bool sb_ansi_span(str_builder_t * p_builder, const byte_span_t * p_span)
     return ok;
 }
 
+bool sb_text_span_auto(str_builder_t * p_builder, const byte_span_t * p_span)
+{
+    bool ok = false;
+    byte_span_t trimmed = { 0 };
+
+    if ((NULL == p_builder) || (NULL == p_span))
+    {
+        goto cleanup;
+    }
+    trimmed.p_data = p_span->p_data;
+    trimmed.size = 0u;
+    while ((trimmed.size < p_span->size) && (0u != p_span->p_data[trimmed.size]))
+    {
+        trimmed.size++;
+    }
+    if (true == utf8_is_valid(&trimmed))
+    {
+        ok = sb_codepage_span(p_builder, CP_UTF8, &trimmed);
+    }
+    else
+    {
+        ok = sb_codepage_span(p_builder, CP_ACP, &trimmed);
+    }
+
+cleanup:
+
+    return ok;
+}
+
+bool sb_char(str_builder_t * p_builder, wchar_t character)
+{
+    bool ok = false;
+
+    if (NULL == p_builder)
+    {
+        goto cleanup;
+    }
+    ok = sb_chars(p_builder, &character, 1u);
+
+cleanup:
+
+    return ok;
+}
+
+bool sb_json_string(str_builder_t * p_builder, const wchar_t * p_text)
+{
+    bool ok = false;
+    uint64_t index = 0u;
+    wchar_t character = L'\0';
+
+    if (NULL == p_builder)
+    {
+        goto cleanup;
+    }
+    if (NULL == p_text)
+    {
+        ok = sb_text(p_builder, L"null");
+        goto cleanup;
+    }
+    ok = sb_char(p_builder, L'"');
+    while ((true == ok) && (L'\0' != p_text[index]))
+    {
+        character = p_text[index];
+        if ((L'"' == character) || (L'\\' == character))
+        {
+            ok = sb_char(p_builder, L'\\');
+            ok = ok && sb_char(p_builder, character);
+        }
+        else if (L'\n' == character)
+        {
+            ok = sb_text(p_builder, L"\\n");
+        }
+        else if (L'\r' == character)
+        {
+            ok = sb_text(p_builder, L"\\r");
+        }
+        else if (L'\t' == character)
+        {
+            ok = sb_text(p_builder, L"\\t");
+        }
+        else if (PLATFORM_MIN_PRINTABLE_CHAR > character)
+        {
+            ok = sb_text(p_builder, JSON_CONTROL_ESCAPE_PREFIX);
+            ok = ok && sb_char(p_builder, g_hex_digits[(character >> NIBBLE_BITS) & NIBBLE_MASK]);
+            ok = ok && sb_char(p_builder, g_hex_digits[character & NIBBLE_MASK]);
+        }
+        else
+        {
+            ok = sb_char(p_builder, character);
+        }
+        index++;
+    }
+    ok = ok && sb_char(p_builder, L'"');
+
+cleanup:
+
+    return ok;
+}
+
 bool sb_duration(str_builder_t * p_builder, uint64_t milliseconds)
 {
     bool ok = false;
@@ -1193,11 +1736,11 @@ bool sb_duration(str_builder_t * p_builder, uint64_t milliseconds)
     total_seconds = milliseconds / MILLISECONDS_PER_SECOND;
     ok = sb_u64(p_builder, total_seconds / (SECONDS_PER_MINUTE * MINUTES_PER_HOUR));
     ok = ok && sb_text(p_builder, L":");
-    ok = ok && sb_u64_pad(p_builder, (total_seconds / SECONDS_PER_MINUTE) % MINUTES_PER_HOUR, 2u);
+    ok = ok && sb_u64_pad(p_builder, (total_seconds / SECONDS_PER_MINUTE) % MINUTES_PER_HOUR, PLATFORM_TWO_DIGITS);
     ok = ok && sb_text(p_builder, L":");
-    ok = ok && sb_u64_pad(p_builder, total_seconds % SECONDS_PER_MINUTE, 2u);
+    ok = ok && sb_u64_pad(p_builder, total_seconds % SECONDS_PER_MINUTE, PLATFORM_TWO_DIGITS);
     ok = ok && sb_text(p_builder, L".");
-    ok = ok && sb_u64_pad(p_builder, milliseconds % MILLISECONDS_PER_SECOND, 3u);
+    ok = ok && sb_u64_pad(p_builder, milliseconds % MILLISECONDS_PER_SECOND, PLATFORM_THREE_DIGITS);
 
 cleanup:
 
@@ -1219,24 +1762,24 @@ bool sb_filetime(str_builder_t * p_builder, uint64_t filetime_ticks)
         ok = sb_text(p_builder, L"(not set)");
         goto cleanup;
     }
-    file_time.dwLowDateTime = (DWORD)(filetime_ticks & 0xFFFFFFFFu);
-    file_time.dwHighDateTime = (DWORD)(filetime_ticks >> 32);
+    file_time.dwLowDateTime = (DWORD)(filetime_ticks & U32_MASK);
+    file_time.dwHighDateTime = (DWORD)(filetime_ticks >> BITS_PER_U32);
     if (0 == FileTimeToSystemTime(&file_time, &system_time))
     {
         ok = sb_text(p_builder, L"(invalid time)");
         goto cleanup;
     }
-    ok = sb_u64_pad(p_builder, system_time.wYear, 4u);
+    ok = sb_u64_pad(p_builder, system_time.wYear, PLATFORM_YEAR_DIGITS);
     ok = ok && sb_text(p_builder, L"-");
-    ok = ok && sb_u64_pad(p_builder, system_time.wMonth, 2u);
+    ok = ok && sb_u64_pad(p_builder, system_time.wMonth, PLATFORM_TWO_DIGITS);
     ok = ok && sb_text(p_builder, L"-");
-    ok = ok && sb_u64_pad(p_builder, system_time.wDay, 2u);
+    ok = ok && sb_u64_pad(p_builder, system_time.wDay, PLATFORM_TWO_DIGITS);
     ok = ok && sb_text(p_builder, L" ");
-    ok = ok && sb_u64_pad(p_builder, system_time.wHour, 2u);
+    ok = ok && sb_u64_pad(p_builder, system_time.wHour, PLATFORM_TWO_DIGITS);
     ok = ok && sb_text(p_builder, L":");
-    ok = ok && sb_u64_pad(p_builder, system_time.wMinute, 2u);
+    ok = ok && sb_u64_pad(p_builder, system_time.wMinute, PLATFORM_TWO_DIGITS);
     ok = ok && sb_text(p_builder, L":");
-    ok = ok && sb_u64_pad(p_builder, system_time.wSecond, 2u);
+    ok = ok && sb_u64_pad(p_builder, system_time.wSecond, PLATFORM_TWO_DIGITS);
     ok = ok && sb_text(p_builder, L" UTC");
 
 cleanup:
@@ -1280,11 +1823,11 @@ bool sb_bytes_paren(str_builder_t * p_builder, uint64_t byte_count, uint64_t min
         ok = true;
         goto cleanup;
     }
-    hundredths = (byte_count * 100ull) / divisor;
+    hundredths = (byte_count * PLATFORM_PERCENT_SCALE) / divisor;
     ok = sb_text(p_builder, L" (");
-    ok = ok && sb_u64(p_builder, hundredths / 100ull);
+    ok = ok && sb_u64(p_builder, hundredths / PLATFORM_PERCENT_SCALE);
     ok = ok && sb_text(p_builder, L".");
-    ok = ok && sb_u64_pad(p_builder, hundredths % 100ull, 2u);
+    ok = ok && sb_u64_pad(p_builder, hundredths % PLATFORM_PERCENT_SCALE, PLATFORM_TWO_DIGITS);
     ok = ok && sb_text(p_builder, p_unit);
 
 cleanup:
@@ -1422,7 +1965,7 @@ uint64_t time_2001_ns_to_filetime(int64_t nanoseconds)
     int64_t ticks = 0;
     uint64_t result = 0u;
 
-    ticks = (nanoseconds / 100) + (int64_t)(SECONDS_1601_TO_2001 * FILETIME_TICKS_PER_SECOND);
+    ticks = (nanoseconds / NANOSECONDS_PER_FILETIME_TICK) + (int64_t)(SECONDS_1601_TO_2001 * FILETIME_TICKS_PER_SECOND);
     if (0 < ticks)
     {
         result = (uint64_t)ticks;

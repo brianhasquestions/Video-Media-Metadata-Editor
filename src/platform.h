@@ -2,26 +2,50 @@
 #define PLATFORM_H
 
 #define WIN32_LEAN_AND_MEAN
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
 #include <windows.h>
 #include <stdint.h>
 #include <stdbool.h>
 
 #define MAKE_FOURCC(a, b, c, d) ((uint32_t)(uint8_t)(a) | ((uint32_t)(uint8_t)(b) << 8) | ((uint32_t)(uint8_t)(c) << 16) | ((uint32_t)(uint8_t)(d) << 24))
 
-#define PLATFORM_STRING_LENGTH_MAX (65535u)
+#define PLATFORM_STRING_LENGTH_MAX (0x10000000u)
 #define PLATFORM_ALLOC_LIMIT (0x40000000ull)
 #define PLATFORM_BYTES_PER_KIB (1024ull)
 #define PLATFORM_BYTES_PER_MIB (1048576ull)
 #define PLATFORM_BYTES_PER_GIB (1073741824ull)
 #define PLATFORM_DECIMAL_DIGITS_MAX (24u)
 #define PLATFORM_HEX_DIGITS_MAX (16u)
+#define PLATFORM_HEX_DIGITS_U16 (4u)
+#define PLATFORM_HEX_DIGITS_U32 (8u)
 #define PLATFORM_FOURCC_CHAR_COUNT (4u)
 #define PLATFORM_IO_CHUNK_SIZE (1048576u)
 #define PLATFORM_READ_LIMIT_PER_CALL (1073741824u)
 #define PLATFORM_MIN_PRINTABLE_CHAR (0x20u)
 #define PLATFORM_DELETE_CHAR (0x7Fu)
+#define PLATFORM_GROWTH_FACTOR (2u)
+#define PLATFORM_LIST_INITIAL_CAPACITY (8u)
+#define PLATFORM_BUILDER_INITIAL_CAPACITY (64u)
+#define PLATFORM_DECIMAL_BASE (10u)
+#define PLATFORM_PERCENT_SCALE (100ull)
+#define PLATFORM_TWO_DIGITS (2u)
+#define PLATFORM_THREE_DIGITS (3u)
+#define PLATFORM_YEAR_DIGITS (4u)
+#define BITS_PER_BYTE (8u)
+#define BITS_PER_U32 (32u)
+#define BITS_PER_U64 (64u)
+#define BYTE_MASK (0xFFu)
+#define U32_MASK (0xFFFFFFFFu)
+#define NIBBLE_BITS (4u)
+#define NIBBLE_MASK (0xFu)
+#define U16_SIZE (2u)
+#define U24_SIZE (3u)
+#define U32_SIZE (4u)
+#define U64_SIZE (8u)
 #define FILETIME_TICKS_PER_SECOND (10000000ull)
-#define FILETIME_TICKS_PER_100NS (1ull)
+#define NANOSECONDS_PER_FILETIME_TICK (100)
 #define SECONDS_1601_TO_1904 (9561628800ull)
 #define SECONDS_1601_TO_2001 (12622780800ull)
 #define MILLISECONDS_PER_SECOND (1000u)
@@ -67,6 +91,13 @@ typedef struct
     uint64_t length;
     uint64_t capacity;
 } str_builder_t;
+
+typedef struct
+{
+    wchar_t ** pp_paths;
+    uint32_t count;
+    uint32_t capacity;
+} path_list_t;
 
 /*
 Summary: Initializes an empty growable wide-string builder.
@@ -118,6 +149,13 @@ Outputs: Returns true on success.
 bool sb_hex(str_builder_t * p_builder, uint64_t value, uint32_t digits);
 
 /*
+Summary: Appends bytes as two uppercase hexadecimal digits each, without a prefix.
+Inputs: p_builder - target builder; p_span - bytes to format; separator - character placed between bytes, or L'\0' for none.
+Outputs: Returns true on success.
+*/
+bool sb_hex_bytes(str_builder_t * p_builder, const byte_span_t * p_span, wchar_t separator);
+
+/*
 Summary: Appends a four-character code as text, replacing non-printable bytes with '?'.
 Inputs: p_builder - target builder; fourcc - code stored in file byte order (first byte in the low bits).
 Outputs: Returns true on success.
@@ -160,6 +198,28 @@ Inputs: p_builder - target builder; byte_count - size in bytes; min_bytes - smal
 Outputs: Returns true on success (including the append-nothing case).
 */
 bool sb_bytes_paren(str_builder_t * p_builder, uint64_t byte_count, uint64_t min_bytes);
+
+/*
+Summary: Appends a single character to the builder.
+Inputs: p_builder - target builder; character - character to append.
+Outputs: Returns true on success.
+*/
+bool sb_char(str_builder_t * p_builder, wchar_t character);
+
+/*
+Summary: Appends a byte span as text, decoding it as UTF-8 when the bytes form valid UTF-8 and
+         as ANSI (active code page) otherwise. An embedded terminator ends the text early.
+Inputs: p_builder - target builder; p_span - text bytes of unknown encoding.
+Outputs: Returns true on success.
+*/
+bool sb_text_span_auto(str_builder_t * p_builder, const byte_span_t * p_span);
+
+/*
+Summary: Appends a wide string as a double-quoted JSON string literal with escapes applied.
+Inputs: p_builder - target builder; p_text - text to quote; NULL appends the JSON null literal.
+Outputs: Returns true on success.
+*/
+bool sb_json_string(str_builder_t * p_builder, const wchar_t * p_text);
 
 /*
 Summary: Detaches the built string from the builder, leaving the builder empty for reuse.
@@ -267,6 +327,20 @@ Outputs: Returns a new heap string, or NULL on failure.
 wchar_t * str_concat(const wchar_t * p_first, const wchar_t * p_second);
 
 /*
+Summary: Parses a wide string consisting solely of decimal digits into an unsigned value.
+Inputs: p_text - digits to parse; p_value - receives the parsed value.
+Outputs: Returns true when the whole string was digits and the value fits in 64 bits.
+*/
+bool str_parse_u64(const wchar_t * p_text, uint64_t * p_value);
+
+/*
+Summary: Tests whether a byte span is well-formed UTF-8 (rejecting overlong forms and surrogates).
+Inputs: p_span - bytes to check; a terminator byte ends the checked range.
+Outputs: Returns true when the bytes decode as UTF-8 (an empty span is valid).
+*/
+bool utf8_is_valid(const byte_span_t * p_span);
+
+/*
 Summary: Converts a wide string to a heap-allocated UTF-8 byte span without a terminator.
 Inputs: p_text - wide string to convert; p_out - receives the allocated span (empty string yields size zero and NULL data).
 Outputs: Returns true on success; caller frees p_out->p_data with mem_free.
@@ -344,11 +418,39 @@ Outputs: None.
 void le_write_u32(uint8_t * p_data, uint32_t value);
 
 /*
+Summary: Writes a 16-bit value to memory in little-endian order.
+Inputs: p_data - pointer to at least 2 writable bytes; value - value to store.
+Outputs: None.
+*/
+void le_write_u16(uint8_t * p_data, uint16_t value);
+
+/*
 Summary: Reads a 16-bit big-endian value from memory.
 Inputs: p_data - pointer to at least 2 readable bytes.
 Outputs: Returns the decoded value.
 */
 uint16_t be_read_u16(const uint8_t * p_data);
+
+/*
+Summary: Writes a 16-bit value to memory in big-endian order.
+Inputs: p_data - pointer to at least 2 writable bytes; value - value to store.
+Outputs: None.
+*/
+void be_write_u16(uint8_t * p_data, uint16_t value);
+
+/*
+Summary: Reads a 24-bit big-endian value from memory.
+Inputs: p_data - pointer to at least 3 readable bytes.
+Outputs: Returns the decoded value.
+*/
+uint32_t be_read_u24(const uint8_t * p_data);
+
+/*
+Summary: Writes the low 24 bits of a value to memory in big-endian order.
+Inputs: p_data - pointer to at least 3 writable bytes; value - value to store (high byte ignored).
+Outputs: None.
+*/
+void be_write_u24(uint8_t * p_data, uint32_t value);
 
 /*
 Summary: Reads a 32-bit big-endian value from memory.
@@ -442,11 +544,49 @@ Outputs: Returns true when the whole range was copied.
 bool file_copy_range(file_copy_t * p_copy, uint64_t offset, uint64_t length);
 
 /*
-Summary: Atomically replaces the destination file with the temporary file.
-Inputs: p_temp_path - path of the fully-written temporary file; p_final_path - path to replace.
+Summary: Truncates or extends an open writable file to the given size and updates p_file->size.
+Inputs: p_file - open writable file; new_size - new length in bytes.
 Outputs: Returns true on success.
 */
-bool file_replace(const wchar_t * p_temp_path, const wchar_t * p_final_path);
+bool file_truncate(file_t * p_file, uint64_t new_size);
+
+/*
+Summary: Reads an entire file into a newly allocated span.
+Inputs: p_path - file path; max_size - largest accepted file size in bytes; p_out - receives the bytes.
+Outputs: Returns true on success; caller frees with span_free. Fails when the file exceeds max_size.
+*/
+bool file_read_whole(const wchar_t * p_path, uint64_t max_size, byte_span_t * p_out);
+
+/*
+Summary: Replaces the destination file with the temporary file, preserving the destination's
+         attributes, security descriptor, and creation time where the file system allows.
+Inputs: p_temp_path - path of the fully-written temporary file; p_final_path - path to replace;
+        keep_backup - true to keep the previous contents as "<final path>.bak".
+Outputs: Returns true on success.
+*/
+bool file_replace(const wchar_t * p_temp_path, const wchar_t * p_final_path, bool keep_backup);
+
+/*
+Summary: Copies a file to "<path>.bak" before an in-place edit, replacing any older backup.
+Inputs: p_path - file to back up.
+Outputs: Returns true on success.
+*/
+bool file_make_backup(const wchar_t * p_path);
+
+/*
+Summary: Appends every file matching a path (which may contain * and ? wildcards in its final
+         component) to a path list. A path without wildcards is appended unchanged.
+Inputs: p_pattern - literal path or wildcard pattern; p_list - list that receives heap path strings.
+Outputs: Returns true when at least one path was appended.
+*/
+bool path_list_expand(const wchar_t * p_pattern, path_list_t * p_list);
+
+/*
+Summary: Releases every path owned by a path list and resets it to empty.
+Inputs: p_list - list to release; NULL is ignored.
+Outputs: None.
+*/
+void path_list_free(path_list_t * p_list);
 
 /*
 Summary: Initializes console output; detects whether stdout is a real console or a redirected handle.

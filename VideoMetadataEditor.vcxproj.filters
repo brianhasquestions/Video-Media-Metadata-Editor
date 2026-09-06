@@ -27,10 +27,22 @@
     <ClCompile Include="src\avi.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\flac.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\riff.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\wave.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\doc.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\format.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\image.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\main.c">
@@ -53,10 +65,22 @@
     <ClInclude Include="src\avi.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\flac.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\riff.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\wave.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\doc.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\format.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\image.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\main.h">
@@ -79,10 +103,16 @@
     <None Include="scripts\build.bat">
       <Filter>Build Scripts</Filter>
     </None>
+    <None Include="scripts\check_style.ps1">
+      <Filter>Build Scripts</Filter>
+    </None>
     <None Include="README.md">
       <Filter>Build Scripts</Filter>
     </None>
     <None Include="tests\gen_tests.ps1">
+      <Filter>Build Scripts</Filter>
+    </None>
+    <None Include="tests\run_tests.ps1">
       <Filter>Build Scripts</Filter>
     </None>
   </ItemGroup>

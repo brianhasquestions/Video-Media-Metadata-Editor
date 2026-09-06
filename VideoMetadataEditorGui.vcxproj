@@ -111,22 +111,30 @@
   <ItemGroup>
     <ClCompile Include="src\avi.c" />
     <ClCompile Include="src\doc.c" />
+    <ClCompile Include="src\flac.c" />
     <ClCompile Include="src\format.c" />
+    <ClCompile Include="src\image.c" />
     <ClCompile Include="src\gui_main.c" />
     <ClCompile Include="src\meta_keys.c" />
     <ClCompile Include="src\mkv.c" />
     <ClCompile Include="src\mp4.c" />
     <ClCompile Include="src\platform.c" />
+    <ClCompile Include="src\riff.c" />
+    <ClCompile Include="src\wave.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\avi.h" />
     <ClInclude Include="src\doc.h" />
+    <ClInclude Include="src\flac.h" />
     <ClInclude Include="src\format.h" />
+    <ClInclude Include="src\image.h" />
     <ClInclude Include="src\gui_main.h" />
     <ClInclude Include="src\meta_keys.h" />
     <ClInclude Include="src\mkv.h" />
     <ClInclude Include="src\mp4.h" />
     <ClInclude Include="src\platform.h" />
+    <ClInclude Include="src\riff.h" />
+    <ClInclude Include="src\wave.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="res\app.rc" />
